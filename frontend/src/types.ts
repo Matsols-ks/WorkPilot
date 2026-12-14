@@ -5,6 +5,8 @@ export interface Event {
   channel: string;
   text: string;
   prompt: string;
+  reacts_to?: string;
+  assesses?: string[];
 }
 
 export interface Briefing {
@@ -14,6 +16,23 @@ export interface Briefing {
   company: string;
   product: string;
   text: string;
+}
+
+/** Public scenario context (hidden objectives and criteria stay server-side). */
+export interface ScenarioContext {
+  scenario_title: string;
+  company: string;
+  industry: string;
+  job_role: string;
+  difficulty: string;
+  scenario_type: string;
+  central_problem: string;
+  constraints: string[];
+  key_deadline: string;
+  manager: string;
+  teammate: string;
+  client: string;
+  final_deliverable: string;
 }
 
 export interface PlanTask {
@@ -47,15 +66,16 @@ export interface LuxorResult {
 
 export interface EvidenceItem { source: string; quote: string; phrase?: string }
 
-export interface DimensionResult {
+export interface DemoDimension {
   dimension: string;
   score: number;
   evidence: EvidenceItem[];
   notes: string;
 }
 
-export interface Report {
-  dimensions: DimensionResult[];
+/** Demo Mode report (rule-based evaluator, Phase 3 shape). */
+export interface DemoReport {
+  dimensions: DemoDimension[];
   overall: number;
   strengths: string[];
   stretch_opportunities?: string[];
@@ -66,13 +86,98 @@ export interface Report {
   plan_validation: { passed?: boolean; summary?: string; sandbox?: string; verified?: boolean };
 }
 
+/** AI Mode report (Evaluator Agent). score null + assessed false = "Not assessed". */
+export interface AiDimension {
+  dimension: string;
+  score: number | null;
+  assessed: boolean;
+  explanation: string;
+  what_went_well: string;
+  what_to_improve: string;
+  recommendation: string;
+}
+
+export interface AiReport {
+  generated_by: "evaluator_agent";
+  dimensions: AiDimension[];
+  overall: number | null;
+  overall_summary: string;
+  strengths: string[];
+  areas_for_improvement: string[];
+  recommended_next_challenge: string;
+  disclaimer: string;
+  plan_validation: { passed?: boolean; summary?: string; sandbox?: string; verified?: boolean };
+}
+
+export type Report = DemoReport | AiReport;
+
+export const isAiReport = (r: Report): r is AiReport => "generated_by" in r;
+
 export interface Session {
   id: string;
   stage: "events" | "plan" | "luxor" | "report";
+  mode: "demo" | "ai";
   briefing: Briefing;
+  blueprint: ScenarioContext | null;
   events: Event[];
   answered: number;
+  total?: number;
   plan: Plan | null;
   luxor_result: LuxorResult | null;
   report: Report | null;
+}
+
+// ---------- Start selections ----------
+export interface StartOptions {
+  mode: "demo" | "ai";
+  role?: string | null;
+  industry?: string | null;
+  difficulty?: string | null;
+  scenario_type?: string | null;
+}
+
+export const ROLES = ["Operations Associate", "Project Coordinator", "Customer Success Associate", "Product Operations Associate", "Business Analyst"];
+export const INDUSTRIES = ["Software/SaaS", "Retail", "Healthcare administration", "Logistics", "Finance operations", "E-commerce"];
+export const DIFFICULTIES = ["beginner", "intermediate", "high pressure"];
+export const SCENARIO_TYPES = ["customer escalation", "missed deadline", "budget reduction", "team conflict", "unexpected technical blocker", "vendor failure", "scope change", "operational incident"];
+
+// ---------- Agent Activity Monitor ----------
+export type AgentStatus = "NOT CONFIGURED" | "CONFIGURED" | "HEALTHY" | "FAILED";
+
+export interface AgentInfo {
+  status: AgentStatus;
+  last_call_status: string | null;
+  last_model: string | null;
+  last_latency_ms: number | null;
+  last_retries: number | null;
+  last_error: string | null;
+  ts: number | null;
+}
+
+export interface AgentsStatus {
+  llm_configured: boolean;
+  model: string | null;
+  evaluator_model: string | null;
+  agents: Record<string, AgentInfo>;
+  retry_stats?: Record<string, { ok: number; error: number }>;
+}
+
+export interface AgentTrace {
+  agent: string;
+  ts: number;
+  model: string | null;
+  status: string;
+  latency_ms: number | null;
+  retries: number | null;
+  error: string | null;
+}
+
+// ---------- History ----------
+export interface HistoryEntry {
+  id: string;
+  created_at: number;
+  stage: string;
+  mode: "demo" | "ai";
+  overall: number | null;
+  dimensions: Record<string, number | null> | null;
 }

@@ -107,9 +107,42 @@ See `ARCHITECTURE.md` for the full Phase-1 plan. In short:
 
 ## Honest limitations
 
-- Conversation and evaluation are deterministic rule engines, not LLM calls: the
-  optional LLM provider (`backend/app/llm/`) is an interface only and is NOT wired
-  into the simulation; `/api/llm-status` reports `connected: false` until a real
-  key is configured. The evaluator only quotes text you actually typed.
+### Phase 4 (AI-native multi-agent platform) — December 14, 2026
+
+WorkPilot now has TWO clearly separated simulation modes:
+
+- **Demo Mode** (explicitly labelled): the original fixed scenario
+  ("Junior Operations Associate — Launch Rescue"), deterministic rule-based
+  evaluator. Always available, no credentials needed.
+- **AI Mode** (Start AI Simulation): five real agents — Scenario Director,
+  Manager, Teammate, Client, Evaluator — every message and score is generated
+  live by the server-side LLM. The Start button is disabled and an honest
+  note is shown until `LLM_API_KEY` is configured. There is NO silent
+  fallback: if an agent call fails mid-session the failure is surfaced
+  explicitly, never replaced with hardcoded questions.
+
+New environment variables (server-side only, never shipped to the frontend):
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `LLM_API_KEY` | for AI Mode | — | OpenAI-compatible API key |
+| `LLM_BASE_URL` | optional | `https://api.openai.com/v1` | provider base URL |
+| `LLM_MODEL` | optional | `gpt-4o-mini` | stakeholder/director model |
+| `EVALUATOR_MODEL` | optional | = `LLM_MODEL` | evaluator-only model |
+
+New API endpoints: `POST /api/sessions` (mode + role/industry/difficulty/
+scenario_type), `GET /api/agents/status`, `GET /api/sessions/{id}/agent-traces`,
+`POST /api/agents/smoke-test`, `GET /api/history`. SQLite now stores the
+scenario blueprint, conversation plan, selections, mode, and agent execution
+traces (model/status/latency/retries only — never prompts, completions, or
+credentials). Old databases migrate automatically via nullable columns.
+
+Manual live smoke test (real paid calls, run by hand only):
+`cd backend && python scripts/smoke_real.py` — reports per-agent OK/FAIL
+honestly; exits with a clear message if no key is configured.
+
 - The real Luxor Sandbox API call is UNVERIFIED (no credentials in this environment).
+- Live LLM agent calls are UNVERIFIED in this environment (no `LLM_API_KEY`);
+  all agent paths are covered by mocked-provider tests, and the smoke script
+  above is provided for genuine verification.
 - Deployment instructions only: nothing has been deployed or published.

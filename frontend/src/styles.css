@@ -68,3 +68,18 @@ blockquote footer { font-style: normal; color: #78839a; font-size: .8rem; margin
   .grid2 { grid-template-columns: 1fr; }
   .topbar { flex-direction: column; align-items: flex-start; gap: 2px; }
 }
+
+/* ---- Phase 4: multi-agent UI ---- */
+.chat-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 800px) { .chat-layout { grid-template-columns: 1fr; } }
+.chat-side { display: flex; flex-direction: column; gap: 12px; }
+.progress .meter { display: inline-block; width: 120px; height: 6px; background: var(--line); border-radius: 999px; vertical-align: middle; margin-left: 8px; overflow: hidden; }
+.progress .meter span { display: block; height: 100%; background: var(--accent, #2563eb); }
+.message.thinking p { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .4; } }
+.agent-list { list-style: none; padding: 0; margin: 8px 0 0; }
+.agent-list li { padding: 4px 0; font-size: .85rem; }
+.badge.error { background: #fde8e8; color: #b42318; }
+.history-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.history-table th, .history-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.scenario-context { font-size: .9rem; }

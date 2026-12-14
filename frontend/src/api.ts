@@ -1,10 +1,13 @@
 // API client — the only place the frontend talks to the backend.
-import type { Event, LuxorResult, Report, Session } from "./types";
+import type {
+  AgentsStatus, AgentTrace, Event, HistoryEntry, LuxorResult, Report,
+  Session, StartOptions,
+} from "./types";
 
-async function req<T>(url: string, body?: unknown): Promise<T> {
+async function req<T>(url: string, body?: unknown, method = "POST"): Promise<T> {
   const res = await fetch(url, body !== undefined
-    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-    : { method: "POST" });
+    ? { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { method });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
     try { msg = (await res.json()).detail || msg; } catch { /* keep default */ }
@@ -14,7 +17,7 @@ async function req<T>(url: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
-  start: () => req<Session>("/api/sessions"),
+  start: (options: StartOptions) => req<Session>("/api/sessions", options),
   get: async (sid: string): Promise<Session> => {
     const res = await fetch(`/api/sessions/${sid}`);
     if (!res.ok) throw new Error((await res.json()).detail || "session not found");
@@ -27,4 +30,12 @@ export const api = {
     req<{ session: Session; luxor_result: LuxorResult }>(`/api/sessions/${sid}/plan`, plan),
   evaluate: (sid: string) =>
     req<{ session: Session; report: Report }>(`/api/sessions/${sid}/evaluate`),
+  llmStatus: () => req<{ connected: boolean; model: string | null; note: string }>(
+    "/api/llm-status", undefined, "GET"),
+  agentsStatus: () => req<AgentsStatus>("/api/agents/status", undefined, "GET"),
+  agentTraces: (sid: string) =>
+    req<{ sid: string; traces: AgentTrace[] }>(`/api/sessions/${sid}/agent-traces`, undefined, "GET"),
+  smokeTest: () => req<{ configured: boolean; model: string | null; note?: string; agents: { agent: string; ok: boolean; latency_ms: number | null; detail: string }[] }>(
+    "/api/agents/smoke-test", undefined, "POST"),
+  history: () => req<{ sessions: HistoryEntry[] }>("/api/history", undefined, "GET"),
 };

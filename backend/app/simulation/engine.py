@@ -11,7 +11,9 @@ class SimulationError(Exception):
 
 
 def new_session() -> dict:
+    """Demo Mode: the original fixed scenario (explicitly labelled in the UI)."""
     state = {
+        "mode": "demo",
         "stage": "events",
         "briefing": scenario.BRIEFING,
         "events": scenario.EVENTS,
@@ -23,6 +25,18 @@ def new_session() -> dict:
     sid = db.create_session(state)
     state["id"] = sid
     return state
+
+
+def new_ai_session(selections: dict) -> dict:
+    """AI Mode: Scenario Director -> uniqueness check -> adaptive conversation."""
+    from ..agents import orchestrator
+    return orchestrator.start_session(selections)
+
+
+def total_events(state: dict) -> int:
+    if state.get("mode") == "ai" and state.get("conv_plan"):
+        return state["conv_plan"]["total_turns"]
+    return len(state.get("events", []))
 
 
 def get(sid: str) -> dict:
@@ -51,11 +65,25 @@ def respond(sid: str, event_id: str, text: str) -> dict:
     if ev is None or ev["id"] != event_id:
         raise SimulationError(f"event '{event_id}' is not the current pending event")
     state["responses"].append({"event_id": event_id, "text": text})
+    if state.get("mode") == "ai":
+        # Adaptive: generate the NEXT stakeholder message only after this reply.
+        # Failures surface honestly — no hardcoded fallback questions.
+        from ..agents import orchestrator
+        from ..agents.orchestrator import OrchestrationError
+        try:
+            state = orchestrator._generate_next_event(state)
+        except OrchestrationError as e:
+            # Response saved; conversation cannot continue without the LLM.
+            db.save_session(sid, state)
+            raise SimulationError(
+                f"your reply was saved, but the AI stakeholder could not generate "
+                f"the next message: {e}") from e
     nxt = current_event(state)
     state["stage"] = "events" if nxt else "plan"
     db.save_session(sid, state)
     return {"ok": True, "stage": state["stage"], "next_event": nxt,
-            "progress": {"answered": len(state["responses"]), "total": len(state["events"])}}
+            "progress": {"answered": len(state["responses"]),
+                         "total": total_events(state)}}
 
 
 VALID_PRIORITIES = {"high", "medium", "low"}
