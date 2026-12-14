@@ -105,6 +105,29 @@ PLAN = {
 }
 
 
+def _plan_with(company: str, k: int) -> dict:
+    """Session-varying plan: intents reference the generated company and use
+    per-session intent vocabulary so two sessions' conversation intents are
+    never near-duplicates."""
+    import copy
+    variants = [
+        ["assign the recovery and set expectations", "raise a dependency and negotiate a deadline",
+         "demand a commitment and escalate concern", "challenge the plan and shift priorities",
+         "change expectations at the last moment"],
+        ["delegate the incident triage and agree success measures", "surface a capacity clash and renegotiate scope",
+         "request a firm delivery promise and raise a billing risk", "probe the candidate's estimates and reorder the backlog",
+         "revise the scope after a budget cut"],
+        ["brief the candidate on the outage and set the reporting rhythm", "flag a failing dependency and ask for cover",
+         "press for a public apology timeline and threaten escalation", "question the candidate's priorities and re-cut the plan",
+         "move the go-live date without extra cost"],
+    ]
+    k_local = k
+    plan = copy.deepcopy(PLAN)
+    for i, t in enumerate(plan["turns"]):
+        t["intent"] = f"{variants[k_local % len(variants)][i]} at {company}"
+    return plan
+
+
 class FakeProvider:
     """Deterministic mocked provider: returns valid schema instances, records prompts."""
     model = "fake-model"
@@ -135,14 +158,15 @@ class FakeProvider:
             self.last_company = data["company"]
             return data
         if schema is ConversationPlan:
-            return PLAN
+            return _plan_with(self.last_company or f"company {self.k}", self.k)
         if schema is AgentEvent:
             self.n_events += 1
             m = re.search(r'react to directly:\n"(.*?)"\n', user_prompt, re.DOTALL)
             reply = m.group(1) if m else ""
             reply = "" if reply.startswith("(no reply") else reply
             msg = (f"Regarding {self.last_company}: I heard you say "
-                   f"\"{reply[:40]}\". Decision required for turn {self.n_events}: "
+                   f"\"{reply[:40]}\". Decision required for turn {self.n_events} "
+                   f"of scenario {self.k}: "
                    f"choose between swapping the vendor or renegotiating the date, "
                    f"and tell me what you will tell the client.")
             return {"speaker": "Fake Speaker", "channel": "email", "message": msg,
@@ -296,7 +320,7 @@ def test_questions_contextually_relevant(fake_llm):
     assert "Priya Nair" in user          # persona name
     assert s["blueprint"]["key_deadline"] in user
     # the plan intent for turn 1 is passed to the agent
-    assert "assign the recovery" in user
+    assert "delegate the incident triage" in user
 
 
 def test_followups_react_to_previous_answers(fake_llm):
@@ -536,9 +560,22 @@ def test_missing_credentials_do_not_pretend_ai_works(monkeypatch, fresh_db):
     agents = client.get("/api/agents/status").json()
     assert agents["llm_configured"] is False
     assert all(v["status"] == "NOT CONFIGURED" for v in agents["agents"].values())
-    smoke = client.post("/api/agents/smoke-test").json()
-    assert smoke["configured"] is False
-    assert "cannot run" in smoke["note"]
+    # Smoke test endpoint is secured: without SMOKE_ADMIN_TOKEN it is disabled.
+    monkeypatch.delenv("SMOKE_ADMIN_TOKEN", raising=False)
+    smoke = client.post("/api/agents/smoke-test")
+    assert smoke.status_code == 503
+    assert "SMOKE_ADMIN_TOKEN" in smoke.json()["detail"]
+    # Even with a token configured, explicit confirmation is required.
+    monkeypatch.setenv("SMOKE_ADMIN_TOKEN", "test-admin-token")
+    smoke = client.post("/api/agents/smoke-test",
+                        headers={"X-Admin-Token": "test-admin-token"})
+    assert smoke.status_code == 400
+    assert "confirm" in smoke.json()["detail"]
+    smoke = client.post("/api/agents/smoke-test", json={"confirm": True})
+    assert smoke.status_code == 401
+    smoke = client.post("/api/agents/smoke-test", json={"confirm": True},
+                        headers={"X-Admin-Token": "wrong"})
+    assert smoke.status_code == 401
     # demo mode is unaffected and labelled
     d = client.post("/api/sessions", json={"mode": "demo"})
     assert d.status_code == 200

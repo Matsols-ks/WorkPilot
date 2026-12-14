@@ -1,6 +1,9 @@
 """Shared stakeholder-agent machinery: the Manager, Teammate and Client agents
 all speak in-fiction, remember the whole transcript, react to the candidate's
-previous answer, and never repeat an already-asked question."""
+previous answer, consider the candidate's decisions so far and the current
+assessment objective, and never repeat an already-asked question. They may
+deviate from the planned intent when the candidate's decisions make it
+unrealistic — the plan is an outline, not a blind fixed sequence."""
 from .base import Agent
 from .schemas import AgentEvent
 
@@ -10,7 +13,9 @@ class StakeholderAgent(Agent):
     system = ""
 
     def next_message(self, blueprint, plan_turn, transcript, asked_questions,
-                     candidate_reply: str, sid: str | None = None) -> AgentEvent:
+                     candidate_reply: str, sid: str | None = None,
+                     avoid_hint: str | None = None,
+                     question_history: list | None = None) -> AgentEvent:
         persona = {
             "manager": blueprint.manager_persona,
             "teammate": blueprint.teammate_persona,
@@ -19,6 +24,16 @@ class StakeholderAgent(Agent):
         convo = ""
         for t in transcript:
             convo += f"[{t['speaker']}]: {t['text']}\n"
+        decisions = [t["reply"] for t in transcript if t.get("reply")]
+        decisions_text = "\n".join(f"- {d}" for d in decisions) or "(none yet)"
+        history_text = "\n".join("- " + q for q in (question_history or []))
+        asked_block = "\n".join("- " + q for q in asked_questions) or "(none yet)"
+        history_block = (
+            "Questions asked in the candidate's recent previous sessions (also avoid these):\n"
+            + history_text
+            if history_text
+            else ""
+        )
         user = f"""Scenario:
 title: {blueprint.scenario_title} — {blueprint.company} ({blueprint.industry})
 candidate role: {blueprint.job_role}
@@ -34,6 +49,9 @@ speaking style: {persona.speaking_style}
 Full conversation so far (most recent last):
 {convo or '(the simulation is just starting)'}
 
+Decisions/commitments the candidate has made so far:
+{decisions_text}
+
 Your planned intent for THIS message: {plan_turn.intent}
 Competencies this turn should assess: {', '.join(plan_turn.assesses)}
 
@@ -41,16 +59,20 @@ The candidate's most recent reply, which you must react to directly:
 "{candidate_reply or '(no reply yet — this is the opening message)'}"
 
 Questions already asked in this session (do NOT repeat or trivially rephrase any):
-{chr(10).join('- ' + q for q in asked_questions) or '(none yet)'}
+{asked_block}
+{history_block}
 
 Write your next single message as {persona.name}. It must:
 - fit your role ({self.stakeholder}) and speaking style,
-- react to the candidate's last reply (or open the conversation if it is empty),
+- react to the candidate's last reply and be consistent with their decisions so far,
 - introduce a meaningful decision the candidate must make,
-- move the scenario forward per your intent,
+- follow your intent UNLESS the candidate's decisions make it unrealistic — in
+  that case adapt the intent naturally while keeping the scenario coherent,
 - be a realistic workplace message (channel appropriate to your role).
 Output ONLY a JSON object matching the schema. `prompt` is the short instruction
 shown to the candidate ("Reply to X — ..."), `reacts_to` is one short clause."""
+        if avoid_hint:
+            user += "\n\nIMPORTANT: " + avoid_hint
         return self.call(self.system, user, AgentEvent, sid=sid)
 
 

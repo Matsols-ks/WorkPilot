@@ -68,10 +68,18 @@ def last_call(agent: str):
     return dict(row) if row else None
 
 
+def last_success(agent: str):
+    with _lock, _conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM agent_traces WHERE agent=? AND status='ok' "
+            "ORDER BY id DESC LIMIT 1", (agent,)).fetchone()
+    return dict(row) if row else None
+
+
 def traces_for_session(sid: str, limit: int = 200):
     with _lock, _conn() as conn:
         rows = conn.execute(
-            "SELECT agent, ts, model, status, latency_ms, retries, error FROM agent_traces "
+            "SELECT sid, agent, ts, model, status, latency_ms, retries, error FROM agent_traces "
             "WHERE sid=? ORDER BY id ASC LIMIT ?", (sid, limit)).fetchall()
     return [dict(r) for r in rows]
 
@@ -86,6 +94,7 @@ def agent_status() -> dict:
         out["evaluator_model"] = llm.evaluator_model()
     for a in AGENTS:
         last = last_call(a)
+        succ = last_success(a)
         if not configured:
             status = "NOT CONFIGURED"
         elif last is None:
@@ -102,6 +111,48 @@ def agent_status() -> dict:
             "last_retries": last["retries"] if last else None,
             "last_error": last["error"] if last and last["status"] != "ok" else None,
             "ts": last["ts"] if last else None,
+            "last_success_ts": succ["ts"] if succ else None,
+        }
+    return out
+
+
+def agent_status_for_session(sid: str) -> dict:
+    """Per-agent status derived ONLY from this session's own traces.
+
+    A previous session's HEALTHY status is never used as proof that the
+    current session's agents are healthy: an agent with no call in THIS
+    session reports NO CALLS IN SESSION (or FAILED if its last call here
+    failed), regardless of its global history.
+    """
+    configured = llm.get_provider() is not None
+    traces = traces_for_session(sid, limit=500)
+    out = {"sid": sid, "llm_configured": configured,
+           "model": None, "evaluator_model": None, "agents": {}}
+    if configured:
+        out["model"] = llm.get_provider().model
+        out["evaluator_model"] = llm.evaluator_model()
+    for a in AGENTS:
+        mine = [t for t in traces if t["agent"] == a]
+        if not configured:
+            status = "NOT CONFIGURED"
+        elif not mine:
+            status = "NO CALLS IN SESSION"
+        elif mine[-1]["status"] == "ok":
+            status = "HEALTHY"
+        else:
+            status = "FAILED"
+        last = mine[-1] if mine else None
+        succ = next((t for t in reversed(mine) if t["status"] == "ok"), None)
+        out["agents"][a] = {
+            "status": status,
+            "calls": len(mine),
+            "last_call_status": last["status"] if last else None,
+            "last_model": last["model"] if last else None,
+            "last_latency_ms": last["latency_ms"] if last else None,
+            "last_retries": last["retries"] if last else None,
+            "last_error": last["error"] if last and last["status"] != "ok" else None,
+            "last_call_ts": last["ts"] if last else None,
+            "last_success_ts": succ["ts"] if succ else None,
         }
     return out
 

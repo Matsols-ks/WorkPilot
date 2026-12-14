@@ -157,12 +157,14 @@ export function AgentActivity({ status, compact }: { status: AgentsStatus | null
 }
 
 // ---------- Conversation (workplace chat, adaptive) ----------
-export function Conversation({ session, currentEvent, onReplied, onFinish, agents }: {
+export function Conversation({ session, currentEvent, onReplied, onFinish, agents, onRetry, onBusy }: {
   session: Session;
   currentEvent: Event | null;
   onReplied: (session: Session, next: Event | null) => void;
   onFinish: () => void;
   agents: AgentsStatus | null;
+  onRetry?: () => void;
+  onBusy?: (busy: boolean) => void;
 }) {
   const total = session.total ?? session.events.length;
   const [text, setText] = useState("");
@@ -181,14 +183,14 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
 
   const reply = async () => {
     if (!text.trim()) { setError("Write a reply before sending."); return; }
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); onBusy?.(true);
     try {
       const res = await api.respond(session.id, currentEvent.id, text);
       setText("");
       onReplied(res.session, res.next_event);
     } catch (e) {
       setError((e as Error).message);
-    } finally { setBusy(false); }
+    } finally { setBusy(false); onBusy?.(false); }
   };
 
   return (
@@ -215,6 +217,9 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
           </div>
         )}
         {error && <div className="alert error" role="alert">{error}</div>}
+        {error && session.mode === "ai" && onRetry && (
+          <button className="btn" onClick={onRetry} disabled={busy}>Retry agent generation (your answer is kept)</button>
+        )}
         <label className="prompt" htmlFor="reply">{currentEvent.prompt}</label>
         <textarea id="reply" value={text} onChange={e => setText(e.target.value)}
           rows={4} placeholder="Type your workplace reply…" disabled={busy} />

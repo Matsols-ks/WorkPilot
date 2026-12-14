@@ -119,6 +119,7 @@ export interface Session {
   mode: "demo" | "ai";
   briefing: Briefing;
   blueprint: ScenarioContext | null;
+  conv_plan?: { total_turns: number; turns: { turn: number; stakeholder: string; intent: string }[] } | null;
   events: Event[];
   answered: number;
   total?: number;
@@ -142,7 +143,7 @@ export const DIFFICULTIES = ["beginner", "intermediate", "high pressure"];
 export const SCENARIO_TYPES = ["customer escalation", "missed deadline", "budget reduction", "team conflict", "unexpected technical blocker", "vendor failure", "scope change", "operational incident"];
 
 // ---------- Agent Activity Monitor ----------
-export type AgentStatus = "NOT CONFIGURED" | "CONFIGURED" | "HEALTHY" | "FAILED";
+export type AgentStatus = "NOT CONFIGURED" | "CONFIGURED" | "HEALTHY" | "FAILED" | "NO CALLS IN SESSION";
 
 export interface AgentInfo {
   status: AgentStatus;
@@ -152,6 +153,21 @@ export interface AgentInfo {
   last_retries: number | null;
   last_error: string | null;
   ts: number | null;
+  last_success_ts?: number | null;
+}
+
+/** Per-agent status derived ONLY from the current session's own traces. */
+export interface SessionAgentInfo extends AgentInfo {
+  calls: number;
+  last_call_ts: number | null;
+}
+
+export interface SessionAgentsStatus {
+  sid: string;
+  llm_configured: boolean;
+  model: string | null;
+  evaluator_model: string | null;
+  agents: Record<string, SessionAgentInfo>;
 }
 
 export interface AgentsStatus {
@@ -180,4 +196,13 @@ export interface HistoryEntry {
   mode: "demo" | "ai";
   overall: number | null;
   dimensions: Record<string, number | null> | null;
+}
+
+// ---------- Sessions list (sidebar / resume) ----------
+export interface SessionListItem {
+  id: string;
+  created_at: number;
+  stage: string;
+  mode: "demo" | "ai";
+  overall: number | null;
 }

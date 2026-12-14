@@ -1,7 +1,7 @@
 // API client — the only place the frontend talks to the backend.
 import type {
   AgentsStatus, AgentTrace, Event, HistoryEntry, LuxorResult, Report,
-  Session, StartOptions,
+  Session, SessionAgentsStatus, SessionListItem, StartOptions,
 } from "./types";
 
 async function req<T>(url: string, body?: unknown, method = "POST"): Promise<T> {
@@ -38,4 +38,10 @@ export const api = {
   smokeTest: () => req<{ configured: boolean; model: string | null; note?: string; agents: { agent: string; ok: boolean; latency_ms: number | null; detail: string }[] }>(
     "/api/agents/smoke-test", undefined, "POST"),
   history: () => req<{ sessions: HistoryEntry[] }>("/api/history", undefined, "GET"),
+  sessionsList: () => req<{ sessions: SessionListItem[] }>("/api/sessions", undefined, "GET"),
+  sessionAgentsStatus: (sid: string) =>
+    req<SessionAgentsStatus>(`/api/sessions/${sid}/agents-status`, undefined, "GET"),
+  retry: (sid: string) =>
+    req<{ ok: boolean; stage: string; next_event: Event | null; progress: { answered: number; total: number }; session: Session }>(
+      `/api/sessions/${sid}/retry`, undefined, "POST"),
 };

@@ -97,18 +97,46 @@ def load_session(sid: str):
 
 
 def recent_blueprints(limit: int = 8) -> list:
-    """Recent AI-mode blueprints (as plain dicts) for uniqueness checks."""
+    """Recent AI-mode blueprints + plans (as plain dicts) for uniqueness checks."""
     with _lock, _connect() as conn:
         rows = conn.execute(
-            "SELECT blueprint FROM sessions WHERE blueprint IS NOT NULL "
+            "SELECT blueprint, conv_plan FROM sessions WHERE blueprint IS NOT NULL "
             "ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
     out = []
     for r in rows:
         try:
-            out.append(json.loads(r["blueprint"]))
+            b = json.loads(r["blueprint"])
+            b["conv_plan"] = json.loads(r["conv_plan"]) if r["conv_plan"] else None
+            out.append(b)
         except (ValueError, TypeError):
             continue
     return out
+
+
+def recent_questions(limit: int = 30) -> list:
+    """Recently asked AI-mode stakeholder questions (cross-session history),
+    used to reject questions that merely re-ask a recent scenario's questions."""
+    out = []
+    with _lock, _connect() as conn:
+        rows = conn.execute(
+            "SELECT events FROM sessions WHERE mode='ai' AND events IS NOT NULL "
+            "ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+    for r in rows:
+        try:
+            events = json.loads(r["events"])
+        except (ValueError, TypeError):
+            continue
+        for e in events or []:
+            if isinstance(e, dict) and e.get("text"):
+                out.append(e["text"])
+    return out
+
+
+def delete_session(sid: str):
+    """Remove a session stub (used when scenario generation fails permanently
+    so history never shows broken half-created sessions)."""
+    with _lock, _connect() as conn:
+        conn.execute("DELETE FROM sessions WHERE id=?", (sid,))
 
 
 def list_sessions():

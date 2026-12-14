@@ -105,6 +105,7 @@ with sync_playwright() as p:
     # 9. History page (Phase 4)
     pg.click("text=Compare with history")
     pg.wait_for_selector("text=Simulation History")
+    pg.wait_for_selector(".history-table")
     hist = pg.inner_text("body")
     check("history lists the completed demo run", "DEMO" in hist)
     check("history shows overall score column", "Overall" in hist)

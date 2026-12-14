@@ -71,7 +71,8 @@ def respond(sid: str, event_id: str, text: str) -> dict:
         from ..agents import orchestrator
         from ..agents.orchestrator import OrchestrationError
         try:
-            state = orchestrator._generate_next_event(state)
+            state = orchestrator._generate_next_event(
+                state, question_history=db.recent_questions(limit=30))
         except OrchestrationError as e:
             # Response saved; conversation cannot continue without the LLM.
             db.save_session(sid, state)
@@ -82,6 +83,35 @@ def respond(sid: str, event_id: str, text: str) -> dict:
     state["stage"] = "events" if nxt else "plan"
     db.save_session(sid, state)
     return {"ok": True, "stage": state["stage"], "next_event": nxt,
+            "progress": {"answered": len(state["responses"]),
+                         "total": total_events(state)}}
+
+
+def retry(sid: str) -> dict:
+    """Retry a failed next-event generation WITHOUT losing any saved answers.
+    Available in AI mode when a reply was saved but the next stakeholder
+    message could not be generated (LLM failure)."""
+    state = get(sid)
+    if state.get("mode") != "ai":
+        raise SimulationError("retry is only available in AI-mode simulations")
+    ev = current_event(state)
+    if ev is not None:
+        raise SimulationError("there is no failed generation to retry — answer "
+                              "the pending message first")
+    if len(state.get("responses", [])) >= total_events(state):
+        raise SimulationError("the conversation is already complete")
+    from ..agents import orchestrator
+    from ..agents.orchestrator import OrchestrationError
+    try:
+        state = orchestrator._generate_next_event(
+            state, question_history=db.recent_questions(limit=30))
+    except OrchestrationError as e:
+        db.save_session(sid, state)  # answers preserved
+        raise SimulationError(
+            f"the AI stakeholder could not generate the next message: {e}") from e
+    state["stage"] = "events"
+    db.save_session(sid, state)
+    return {"ok": True, "stage": state["stage"], "next_event": current_event(state),
             "progress": {"answered": len(state["responses"]),
                          "total": total_events(state)}}
 
