@@ -144,7 +144,24 @@ export default function App() {
   const currentStakeholder = currentEvent?.speaker?.toLowerCase().includes("manager") ? "manager"
     : currentEvent?.speaker?.toLowerCase().includes("teammate") ? "teammate"
     : currentEvent?.speaker?.toLowerCase().includes("client") ? "client" : null;
+  const activeSpeakerKey: AgentKey | null = phase === "events" && currentStakeholder
+    ? (`${currentStakeholder}_agent` as AgentKey)
+    : phase === "briefing" ? "scenario_director"
+    : phase === "report" ? "evaluator_agent" : null;
   const states = useAgentStates(session, sessionStatus, generating, currentStakeholder);
+
+  const focusReply = () => {
+    if (phase === "briefing") {
+      begin();
+      window.setTimeout(() => document.getElementById("reply")?.focus(), 80);
+      return;
+    }
+    const el = document.getElementById("reply");
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.focus();
+    }
+  };
 
   return (
     <div className="wo-app">
@@ -154,7 +171,7 @@ export default function App() {
         <span className="wo-top-meta">
           {session
             ? `${session.mode === "ai" ? "AI Simulation" : "DEMO MODE (fixed scenario)"} · ${session.blueprint ? session.blueprint.scenario_title : "Launch Rescue"} · ${session.id}`
-            : "AI-native adaptive workplace simulator"}
+            : "AI-native 3D virtual office simulator"}
         </span>
         <button className="wo-burger" aria-label="Open inspector" onClick={() => setInspOpen(v => !v)}>⚙ Agents</button>
       </header>
@@ -175,16 +192,21 @@ export default function App() {
               </div>
             )}
           </div>
+          {phase !== "history" && phase !== "report" && (
+            <OfficeScene selected={selectedAgent} onSelect={setSelectedAgent}
+                         states={states} disabled={false}
+                         activeSpeakerKey={activeSpeakerKey}
+                         currentEvent={phase === "events" ? currentEvent : null}
+                         session={session}
+                         onFocusReply={focusReply}
+                         onInspectAgent={(k) => { setSelectedAgent(k); setInspOpen(true); }} />
+          )}
           {phase === "landing" && (
             <Landing onStart={start} loading={loading} error={error} onHistory={openHistory} />
           )}
           {phase === "briefing" && session && (
             <Briefing briefing={session.briefing} onBegin={begin}
                       mode={session.mode} context={session.blueprint} />
-          )}
-          {(phase === "events" || phase === "briefing" || phase === "plan") && session && (
-            <OfficeScene selected={selectedAgent} onSelect={setSelectedAgent}
-                         states={states} disabled={false} />
           )}
           {phase === "events" && session && (
             <Conversation session={session} currentEvent={currentEvent}
@@ -207,7 +229,9 @@ export default function App() {
         </main>
         <Inspector session={session} status={sessionStatus} traces={traces}
                    states={states} selected={selectedAgent} onSelect={setSelectedAgent}
-                   generating={generating} events={session?.events ?? []} onRetry={retry} />
+                   generating={generating} events={session?.events ?? []}
+                   currentEvent={phase === "events" ? currentEvent : null}
+                   onRetry={retry} onFocusReply={focusReply} />
       </div>
       <footer className="wo-foot">
         WorkPilot is a fictional training simulation. Feedback is generated from this

@@ -290,7 +290,8 @@ def _public(state: dict) -> dict:
                                   "intent": t["intent"]}
                                   for t in p["turns"]]}
                       if p else None),
-        "events": events, "answered": len(state.get("responses", [])),
+        "events": events, "responses": state.get("responses", []),
+        "answered": len(state.get("responses", [])),
         "total": engine.total_events(state),
         "plan": state.get("plan"), "luxor_result": state.get("luxor_result"),
         "report": state.get("report"),

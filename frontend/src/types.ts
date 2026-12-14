@@ -121,6 +121,7 @@ export interface Session {
   blueprint: ScenarioContext | null;
   conv_plan?: { total_turns: number; turns: { turn: number; stakeholder: string; intent: string }[] } | null;
   events: Event[];
+  responses?: { event_id: string; text: string }[];
   answered: number;
   total?: number;
   plan: Plan | null;

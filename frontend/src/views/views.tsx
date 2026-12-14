@@ -193,20 +193,32 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
     } finally { setBusy(false); onBusy?.(false); }
   };
 
+  const hasSide = Boolean(session.blueprint || session.mode === "ai");
+  const respMap: Record<string, string> = {};
+  for (const r of session.responses ?? []) respMap[r.event_id] = r.text;
+
   return (
-    <div className="chat-layout">
+    <div className={hasSide ? "chat-layout" : "chat-layout single"}>
       <div className="card chat-main">
         <div className="progress" role="progressbar">
           Message {session.answered + 1} of {total}
           <span className="meter"><span style={{ width: `${(session.answered / Math.max(total, 1)) * 100}%` }} /></span>
         </div>
         {session.events.slice(0, session.answered).map(ev => (
-          <div className="message other" key={ev.id}>
-            <div className="who">{ev.speaker} <span className="meta">· {ev.channel}</span></div>
-            <p>{ev.text}</p>
-          </div>
+          <React.Fragment key={ev.id}>
+            <div className="message other">
+              <div className="who">{ev.speaker} <span className="meta">· {ev.channel}</span></div>
+              <p>{ev.text}</p>
+            </div>
+            {respMap[ev.id] && (
+              <div className="message self">
+                <div className="who">You <span className="meta">· reply</span></div>
+                <p>{respMap[ev.id]}</p>
+              </div>
+            )}
+          </React.Fragment>
         ))}
-        <div className="message other">
+        <div className="message other active-msg">
           <div className="who">{currentEvent.speaker} <span className="meta">· {currentEvent.channel}</span></div>
           <p>{currentEvent.text}</p>
         </div>
@@ -220,17 +232,27 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
         {error && session.mode === "ai" && onRetry && (
           <button className="btn" onClick={onRetry} disabled={busy}>Retry agent generation (your answer is kept)</button>
         )}
-        <label className="prompt" htmlFor="reply">{currentEvent.prompt}</label>
-        <textarea id="reply" value={text} onChange={e => setText(e.target.value)}
-          rows={4} placeholder="Type your workplace reply…" disabled={busy} />
-        <button className="btn primary" onClick={reply} disabled={busy}>
-          {busy ? (session.mode === "ai" ? "Stakeholder responding…" : "Sending…") : "Send reply"}
-        </button>
+        <div className="wo-composer">
+          <div className="wo-composer-head">
+            <span className="wo-mention-pill">@{currentEvent.speaker.split(" (")[0]}</span>
+            <label className="prompt" htmlFor="reply">{currentEvent.prompt}</label>
+          </div>
+          <textarea id="reply" value={text} onChange={e => setText(e.target.value)}
+            rows={3} placeholder={`Reply to ${currentEvent.speaker.split(" (")[0]}…`} disabled={busy} />
+          <div className="wo-composer-foot">
+            <span className="meta">Be concrete about owners, timelines, and trade-offs.</span>
+            <button className="btn primary" onClick={reply} disabled={busy}>
+              {busy ? (session.mode === "ai" ? "Stakeholder responding…" : "Sending…") : "Send reply"}
+            </button>
+          </div>
+        </div>
       </div>
-      <aside className="chat-side">
-        {session.blueprint && <ScenarioPanel context={session.blueprint} />}
-        {session.mode === "ai" && <AgentActivity status={agents} compact />}
-      </aside>
+      {hasSide && (
+        <aside className="chat-side">
+          {session.blueprint && <ScenarioPanel context={session.blueprint} />}
+          {session.mode === "ai" && <AgentActivity status={agents} compact />}
+        </aside>
+      )}
     </div>
   );
 }
