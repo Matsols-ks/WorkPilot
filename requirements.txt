@@ -1,0 +1,11 @@
+# WorkPilot backend dependencies (Phase 2).
+# Install with:  pip install -r requirements.txt
+# The luxor-ai SDK is required for REAL sandbox runs; without LUXOR_API_KEY the app
+# automatically uses the clearly-labeled LOCAL FALLBACK runner, so the app also runs
+# with only the first four packages installed.
+fastapi>=0.110
+uvicorn>=0.29
+httpx>=0.27
+pydantic>=2.6
+luxor-ai          # official Luxor SDK: from luxor_ai import Sandbox
+pytest>=8         # tests

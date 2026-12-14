@@ -1,0 +1,10 @@
+**/node_modules
+**/__pycache__
+.pytest_cache
+.venv
+venv
+backend/data
+backend/tests/test.db
+*.pyc
+preview_report.png
+report-fixed-full.png
