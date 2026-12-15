@@ -113,10 +113,13 @@ export type Report = DemoReport | AiReport;
 
 export const isAiReport = (r: Report): r is AiReport => "generated_by" in r;
 
+export type SpeedMode = "fast" | "full";
+
 export interface Session {
   id: string;
   stage: "events" | "plan" | "luxor" | "report";
   mode: "demo" | "ai";
+  speed_mode?: SpeedMode;
   briefing: Briefing;
   blueprint: ScenarioContext | null;
   conv_plan?: { total_turns: number; turns: { turn: number; stakeholder: string; intent: string }[] } | null;
@@ -132,6 +135,7 @@ export interface Session {
 // ---------- Start selections ----------
 export interface StartOptions {
   mode: "demo" | "ai";
+  speed_mode?: SpeedMode;
   role?: string | null;
   industry?: string | null;
   difficulty?: string | null;

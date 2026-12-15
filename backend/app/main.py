@@ -8,12 +8,14 @@ Clean API structure:
     POST /api/sessions/{sid}/evaluate produce the final performance report
 Also serves the built frontend (frontend/dist) at /.
 """
+import json
 import os
-import sys
+import queue
+import threading
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -52,6 +54,7 @@ class StartBody(BaseModel):
     scenario, explicitly labelled in the UI). mode="ai" runs the multi-agent
     platform and REQUIRES a working server-side LLM."""
     mode: str = "demo"
+    speed_mode: str = "full"
     role: str | None = None
     industry: str | None = None
     difficulty: str | None = None
@@ -69,7 +72,8 @@ def create_session(body: StartBody | None = None):
         try:
             state = engine.new_ai_session({
                 "role": body.role, "industry": body.industry,
-                "difficulty": body.difficulty, "scenario_type": body.scenario_type})
+                "difficulty": body.difficulty, "scenario_type": body.scenario_type},
+                speed_mode=body.speed_mode)
         except orchestrator.OrchestrationError as e:
             raise HTTPException(503, str(e)) from e
         return _public(state)
@@ -91,9 +95,87 @@ def respond(sid: str, body: RespondBody):
         result = engine.respond(sid, body.event_id, body.text)
     except engine.SimulationError as e:
         _http_err(e, 400)
-    state = engine.get(sid)
+    state = result.pop("state")
     result["session"] = _public(state)
     return result
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@app.post("/api/sessions/{sid}/respond/stream")
+def respond_stream(sid: str, body: RespondBody):
+    """Stream the next stakeholder message token-by-token over SSE (real LLM tokens only)."""
+    try:
+        state = engine._record_reply(sid, body.event_id, body.text)
+    except engine.SimulationError as e:
+        _http_err(e, 400)
+
+    is_ai = state.get("mode") == "ai"
+    meta = orchestrator.next_turn_meta(state) if is_ai else None
+
+    if not is_ai or meta is None:
+        nxt = engine.current_event(state)
+        state["stage"] = "events" if nxt else "plan"
+        db.save_session(sid, state)
+        payload = {
+            "ok": True,
+            "stage": state["stage"],
+            "next_event": nxt,
+            "progress": {"answered": len(state["responses"]), "total": engine.total_events(state)},
+            "session": _public(state),
+        }
+        return StreamingResponse(iter([_sse("done", payload)]), media_type="text/event-stream")
+
+    q: queue.Queue = queue.Queue()
+    recent_qs = db.recent_questions(limit=6)
+
+    def _worker():
+        try:
+            st = orchestrator._generate_next_event(
+                state,
+                question_history=recent_qs,
+                on_delta=lambda txt: q.put(("delta", {"text": txt})),
+                on_reset=lambda: q.put(("reset", {})),
+            )
+            nxt = engine.current_event(st)
+            st["stage"] = "events" if nxt else "plan"
+            db.save_session(sid, st)
+            q.put(("done", {
+                "ok": True,
+                "stage": st["stage"],
+                "next_event": nxt,
+                "progress": {"answered": len(st["responses"]), "total": engine.total_events(st)},
+                "session": _public(st),
+            }))
+        except orchestrator.OrchestrationError as e:
+            db.save_session(sid, state)  # candidate answer is never lost
+            q.put(("error", {
+                "detail": f"your reply was saved, but the AI stakeholder could not generate the next message: {e}",
+                "session": _public(state),
+            }))
+        except Exception as e:  # noqa: BLE001
+            db.save_session(sid, state)
+            q.put(("error", {"detail": str(e), "session": _public(state)}))
+        finally:
+            q.put(None)
+
+    def _gen():
+        yield _sse("start", meta)
+        threading.Thread(target=_worker, daemon=True).start()
+        while True:
+            item = q.get()
+            if item is None:
+                break
+            ev_name, data = item
+            yield _sse(ev_name, data)
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/api/sessions/{sid}/retry")
@@ -104,7 +186,7 @@ def retry_generation(sid: str):
     except engine.SimulationError as e:
         code = 404 if "not found" in str(e) else 400
         raise HTTPException(code, str(e)) from e
-    state = engine.get(sid)
+    state = result.pop("state")
     result["session"] = _public(state)
     return result
 
@@ -258,6 +340,7 @@ def _public(state: dict) -> dict:
     p = state.get("conv_plan")
     return {
         "id": state["id"], "stage": state["stage"], "mode": state.get("mode", "demo"),
+        "speed_mode": state.get("speed_mode", "full"),
         "briefing": state.get("briefing"),
         "blueprint": blueprint,
         "conv_plan": ({"total_turns": p["total_turns"],
@@ -271,9 +354,6 @@ def _public(state: dict) -> dict:
         "plan": state.get("plan"), "luxor_result": state.get("luxor_result"),
         "report": state.get("report"),
     }
-
-
-import json  # noqa: E402  (used by /api/history report parsing)
 
 
 if os.path.isdir(DIST):

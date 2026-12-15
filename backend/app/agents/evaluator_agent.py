@@ -14,6 +14,8 @@ Hard rules enforced here (in backend code, not by the model):
 - The overall score is computed here in backend code, never by the model.
 - No verbatim quote extraction is required or performed.
 """
+import json
+
 from .base import Agent
 from .schemas import EvaluationResult, ScenarioBlueprint
 
@@ -40,12 +42,16 @@ class EvaluatorAgent(Agent):
     name = "evaluator_agent"
 
     def evaluate(self, blueprint: ScenarioBlueprint, transcript: list,
-                 plan: dict, sid: str | None = None) -> EvaluationResult:
+                 plan: dict, sid: str | None = None,
+                 speed_mode: str = "full") -> EvaluationResult:
         convo = ""
         for t in transcript:
             convo += f"[{t['speaker']}]: {t['text']}\n[Candidate]: {t['reply']}\n"
         criteria = "\n".join(f"- {c.dimension}: {c.criterion}"
                              for c in blueprint.evaluation_criteria)
+        plan_str = json.dumps(plan, separators=(",", ":")) if plan else "(no plan submitted)"
+        detail_hint = ("Keep explanations concise and specific." if speed_mode == "fast"
+                       else "Provide thorough, specific explanations grounded in the transcript and plan.")
         user = f"""Scenario blueprint:
 title: {blueprint.scenario_title} — {blueprint.company} ({blueprint.industry})
 candidate role: {blueprint.job_role}
@@ -60,8 +66,12 @@ Complete transcript (stakeholder messages + candidate replies):
 {convo or '(empty transcript)'}
 
 Final submitted work (recovery plan JSON):
-{plan or '(no plan submitted)'}
+{plan_str}
 
-Evaluate the candidate on all five dimensions now."""
+Evaluate the candidate on all five dimensions now. {detail_hint}"""
         # Lower temperature: evaluation should be stable, not creative.
-        return self.call(SYSTEM, user, EvaluationResult, temperature=0.2, sid=sid)
+        return self.call(
+            SYSTEM, user, EvaluationResult,
+            temperature=0.2, sid=sid,
+            max_tokens=1150 if speed_mode == "fast" else 2600,
+        )

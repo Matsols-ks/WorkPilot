@@ -1,10 +1,7 @@
 // Phase 4.1+ — Interactive 3D Isometric Clay Virtual Office (Three.js)
-// Renders a tactile miniature 3D isometric office with 5 distinct clay-styled
-// agents, desks, presentation monitor wall, lounge sofa, round meeting tables,
-// plants, live status rings, and 3D-projected speech bubbles + name pills.
+// Renders an open-front, glass-walled workplace with five animated people.
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
-import type { Event, Session } from "./types";
 
 export const AGENT_KEYS = [
   "scenario_director",
@@ -41,7 +38,7 @@ export const AGENT_META: Record<AgentKey, AgentMetaInfo> = {
     role: "Designs the scenario & conversation plan",
     color: "#EC4899",
     hair: "#F472B6",
-    icon: "🧭",
+    icon: "SD",
   },
   manager_agent: {
     label: "Manager Agent",
@@ -50,7 +47,7 @@ export const AGENT_META: Record<AgentKey, AgentMetaInfo> = {
     role: "Assigns tasks, challenges decisions",
     color: "#F59E0B",
     hair: "#D97706",
-    icon: "📋",
+    icon: "MA",
   },
   teammate_agent: {
     label: "Teammate Agent",
@@ -59,7 +56,7 @@ export const AGENT_META: Record<AgentKey, AgentMetaInfo> = {
     role: "Raises dependencies, negotiates deadlines",
     color: "#3B82F6",
     hair: "#2563EB",
-    icon: "🛠️",
+    icon: "TA",
   },
   client_agent: {
     label: "Client Agent",
@@ -68,7 +65,7 @@ export const AGENT_META: Record<AgentKey, AgentMetaInfo> = {
     role: "Demands commitments, escalates concerns",
     color: "#FB7185",
     hair: "#E11D48",
-    icon: "🤝",
+    icon: "CA",
   },
   evaluator_agent: {
     label: "Evaluator Agent",
@@ -77,7 +74,7 @@ export const AGENT_META: Record<AgentKey, AgentMetaInfo> = {
     role: "Independent scoring of your work",
     color: "#10B981",
     hair: "#059669",
-    icon: "📊",
+    icon: "EA",
   },
 };
 
@@ -100,11 +97,11 @@ interface StationCoord {
 }
 
 const STATIONS: Record<AgentKey, StationCoord> = {
-  scenario_director: { x: -2.4, y: 0.25, z: -2.3, rotY: 0.5, seated: false },
-  manager_agent: { x: -0.3, y: 0.25, z: -1.1, rotY: 0.2, seated: true, glasses: true },
-  teammate_agent: { x: 1.7, y: 0.25, z: 0.25, rotY: -0.35, seated: true },
+  scenario_director: { x: -2.4, y: 0.25, z: -2.3, rotY: Math.PI, seated: false },
+  manager_agent: { x: -0.3, y: 0.25, z: -1.1, rotY: Math.PI + 0.2, seated: true, glasses: true },
+  teammate_agent: { x: 1.7, y: 0.25, z: 0.25, rotY: Math.PI - 0.35, seated: true },
   client_agent: { x: 3.45, y: 0.25, z: 1.55, rotY: -0.8, seated: true },
-  evaluator_agent: { x: -2.6, y: 0.25, z: 1.75, rotY: 0.7, seated: true, glasses: true },
+  evaluator_agent: { x: -2.6, y: 0.25, z: 1.75, rotY: Math.PI + 0.7, seated: true, glasses: true },
 };
 
 function makeChartTexture(): THREE.CanvasTexture {
@@ -177,6 +174,10 @@ function makeGridTexture(): THREE.CanvasTexture {
 
 function clayMat(hex: string | number, roughness = 0.55): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color: hex, roughness, metalness: 0.05 });
+}
+
+function personCapsule(radius: number, length: number, material: THREE.Material): THREE.Mesh {
+  return new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 5, 12), material);
 }
 
 function buildDesk(w: number, d: number, x: number, z: number, rotY = 0): THREE.Group {
@@ -303,24 +304,48 @@ function buildCharacter(k: AgentKey, coord: StationCoord): CharRig {
   const baseY = coord.seated ? 0.46 : 0.0;
   body.position.y = baseY;
 
-  const skin = clayMat("#FDE68A", 0.55);
+  const skinTone: Record<AgentKey, string> = {
+    scenario_director: "#C98762", manager_agent: "#8F5D48", teammate_agent: "#E2B394",
+    client_agent: "#A86F54", evaluator_agent: "#D49A76",
+  };
+  const skin = clayMat(skinTone[k], 0.62);
   const shirt = clayMat(meta.color, 0.52);
   const hair = clayMat(meta.hair, 0.55);
 
   // Legs (standing or seated)
-  const legMat = clayMat("#334155", 0.65);
+  const legMat = clayMat(k === "client_agent" ? "#253347" : "#303a4a", 0.72);
   if (!coord.seated) {
     for (const lx of [-0.11, 0.11]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.07, 0.48, 12), legMat);
+      const leg = personCapsule(0.075, 0.28, legMat);
       leg.position.set(lx, 0.24, 0);
       leg.castShadow = true;
       body.add(leg);
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.24), clayMat("#222b39", 0.8));
+      shoe.position.set(lx, 0.045, 0.055);
+      shoe.castShadow = true;
+      body.add(shoe);
+    }
+  } else {
+    for (const lx of [-0.12, 0.12]) {
+      const thigh = personCapsule(0.075, 0.2, legMat);
+      thigh.rotation.x = Math.PI / 2;
+      thigh.position.set(lx, 0.02, 0.18);
+      thigh.castShadow = true;
+      body.add(thigh);
+      const shin = personCapsule(0.065, 0.17, legMat);
+      shin.position.set(lx, -0.2, 0.35);
+      shin.castShadow = true;
+      body.add(shin);
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.08, 0.22), clayMat("#222b39", 0.8));
+      shoe.position.set(lx, -0.33, 0.4);
+      shoe.castShadow = true;
+      body.add(shoe);
     }
   }
 
   // Torso (rounded clay capsule look)
   const torsoY = coord.seated ? 0.32 : 0.68;
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.26, 0.52, 18), shirt);
+  const torso = personCapsule(0.22, 0.18, shirt);
   torso.position.y = torsoY;
   torso.castShadow = true;
   body.add(torso);
@@ -332,6 +357,11 @@ function buildCharacter(k: AgentKey, coord: StationCoord): CharRig {
   head.castShadow = true;
   body.add(head);
 
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.13, 14), skin);
+  neck.position.y = torsoY + 0.31;
+  neck.castShadow = true;
+  body.add(neck);
+
   // Hair cap + bun/tuft
   const hairCap = new THREE.Mesh(
     new THREE.SphereGeometry(0.265, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.55),
@@ -342,10 +372,18 @@ function buildCharacter(k: AgentKey, coord: StationCoord): CharRig {
   hairCap.castShadow = true;
   body.add(hairCap);
 
-  const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 14), hair);
-  tuft.position.set(0, headY + 0.27, -0.08);
-  tuft.castShadow = true;
-  body.add(tuft);
+  if (k === "manager_agent" || k === "evaluator_agent") {
+    const sidePart = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), hair);
+    sidePart.scale.set(1.2, 0.58, 1.0);
+    sidePart.position.set(0.12, headY + 0.08, -0.04);
+    sidePart.castShadow = true;
+    body.add(sidePart);
+  } else {
+    const tuft = new THREE.Mesh(new THREE.SphereGeometry(k === "client_agent" ? 0.16 : 0.11, 14, 14), hair);
+    tuft.position.set(k === "client_agent" ? -0.08 : 0, headY + 0.25, -0.08);
+    tuft.castShadow = true;
+    body.add(tuft);
+  }
 
   // Eyes
   const eyeMat = clayMat("#0F172A", 0.2);
@@ -354,6 +392,12 @@ function buildCharacter(k: AgentKey, coord: StationCoord): CharRig {
     eye.position.set(ex, headY + 0.01, 0.23);
     body.add(eye);
   }
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 10), skin);
+  nose.position.set(0, headY - 0.035, 0.245);
+  body.add(nose);
+  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.012, 0.012), clayMat("#75483B", 0.8));
+  mouth.position.set(0, headY - 0.12, 0.236);
+  body.add(mouth);
 
   // Optional glasses
   if (coord.glasses) {
@@ -377,6 +421,12 @@ function buildCharacter(k: AgentKey, coord: StationCoord): CharRig {
   rightArm.rotation.set(-0.7, 0, -0.2);
   rightArm.castShadow = true;
   body.add(rightArm);
+  for (const [x, z] of [[-0.34, 0.25], [0.34, 0.25]]) {
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 12), skin);
+    hand.position.set(x, torsoY - 0.08, z);
+    hand.castShadow = true;
+    body.add(hand);
+  }
 
   // Propagate userData for easy raycast matching
   body.traverse(obj => {
@@ -394,19 +444,11 @@ export function Office3DScene({
   onSelect,
   states,
   activeSpeakerKey,
-  currentEvent,
-  session,
-  onFocusReply,
-  onInspectAgent,
 }: {
   selected: AgentKey | null;
   onSelect: (k: AgentKey) => void;
   states: Record<AgentKey, { state: AgentState; note: string }>;
   activeSpeakerKey: AgentKey | null;
-  currentEvent: Event | null;
-  session: Session | null;
-  onFocusReply?: () => void;
-  onInspectAgent?: (k: AgentKey) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -424,14 +466,6 @@ export function Office3DScene({
   const [orbitOffset, setOrbitOffset] = useState(0);
   const orbitTargetRef = useRef(0);
   orbitTargetRef.current = orbitOffset;
-
-  const [coords, setCoords] = useState<Record<AgentKey, { x: number; y: number; topY: number }>>({
-    scenario_director: { x: 26, y: 34, topY: 16 },
-    manager_agent: { x: 46, y: 40, topY: 22 },
-    teammate_agent: { x: 64, y: 52, topY: 34 },
-    client_agent: { x: 78, y: 66, topY: 48 },
-    evaluator_agent: { x: 28, y: 70, topY: 52 },
-  });
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -459,13 +493,14 @@ export function Office3DScene({
     const scene = new THREE.Scene();
 
     // Lighting — soft clay studio feel
-    const hemi = new THREE.HemisphereLight(0xffffff, 0xdbeafe, 1.15);
+    scene.background = new THREE.Color("#e9eef4");
+    const hemi = new THREE.HemisphereLight(0xffffff, 0xc4cedb, 1.35);
     scene.add(hemi);
 
     const sun = new THREE.DirectionalLight(0xfffbeb, 1.3);
     sun.position.set(10, 16, 11);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 40;
     const d = 9;
@@ -485,7 +520,7 @@ export function Office3DScene({
     const baseCamDist = 16;
     const updateCamera = (w: number, h: number, yaw: number) => {
       const aspect = Math.max(w / Math.max(h, 1), 0.5);
-      const viewSize = 5.25;
+      const viewSize = Math.min(5.8, Math.max(3.5, 7.4 / aspect));
       camera.left = -viewSize * aspect;
       camera.right = viewSize * aspect;
       camera.top = viewSize;
@@ -500,7 +535,7 @@ export function Office3DScene({
     const world = new THREE.Group();
     scene.add(world);
 
-    // 1. Floor plinth
+    // 1. Floor and open-front glass room shell
     const floorTex = makeGridTexture();
     const floorTop = new THREE.Mesh(
       new THREE.BoxGeometry(10.6, 0.28, 8.6),
@@ -518,27 +553,71 @@ export function Office3DScene({
     floorTop.castShadow = true;
     world.add(floorTop);
 
-    const basePlinth = new THREE.Mesh(new THREE.BoxGeometry(10.85, 0.22, 8.85), clayMat("#DCE3EE", 0.75));
-    basePlinth.position.y = -0.11;
+    const basePlinth = new THREE.Mesh(new THREE.BoxGeometry(10.85, 0.12, 8.85), clayMat("#b7c1ce", 0.72));
+    basePlinth.position.y = -0.01;
     basePlinth.receiveShadow = true;
     world.add(basePlinth);
 
+    const frameMat = clayMat("#536173", 0.42);
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: "#c5e0ed", roughness: 0.18, metalness: 0.08, transparent: true,
+      opacity: 0.24, transmission: 0.24, side: THREE.DoubleSide, depthWrite: false,
+    });
+    const rearLowWall = new THREE.Mesh(new THREE.BoxGeometry(10.55, 1.05, 0.16), clayMat("#e5e8ee", 0.72));
+    rearLowWall.position.set(0, 0.77, -4.25);
+    rearLowWall.castShadow = true;
+    rearLowWall.receiveShadow = true;
+    world.add(rearLowWall);
+    const rearGlass = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 2.62), glassMat);
+    rearGlass.position.set(0, 2.6, -4.16);
+    world.add(rearGlass);
+
+    // Glass returns and mullions make this a room while leaving the front open for a clear view.
+    for (const side of [-1, 1]) {
+      const lower = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.92, 8.45), clayMat("#e7eaf0", 0.72));
+      lower.position.set(side * 5.22, 0.72, 0);
+      lower.castShadow = true;
+      lower.receiveShadow = true;
+      world.add(lower);
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.045, 2.75, 8.42), glassMat);
+      sideGlass.position.set(side * 5.22, 2.55, 0);
+      world.add(sideGlass);
+      for (const z of [-4.12, -1.35, 1.4, 4.12]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.105, 3.95, 0.105), frameMat);
+        post.position.set(side * 5.22, 2.14, z);
+        post.castShadow = true;
+        world.add(post);
+      }
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.1, 8.5), frameMat);
+      topRail.position.set(side * 5.22, 4.12, 0);
+      world.add(topRail);
+    }
+    for (const x of [-5.18, 0.45, 5.18]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 3.95, 0.11), frameMat);
+      post.position.set(x, 2.14, -4.18);
+      post.castShadow = true;
+      world.add(post);
+    }
+    const rearRail = new THREE.Mesh(new THREE.BoxGeometry(10.55, 0.1, 0.13), frameMat);
+    rearRail.position.set(0, 4.12, -4.18);
+    world.add(rearRail);
+
     // 2. Scenario Director presentation wall & big live chart display
     const wall = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.35, 0.18), clayMat("#FFFFFF", 0.5));
-    wall.position.set(-2.3, 1.42, -3.55);
+    wall.position.set(-2.3, 1.62, -4.02);
     wall.castShadow = true;
     wall.receiveShadow = true;
     world.add(wall);
 
     const tvFrame = new THREE.Mesh(new THREE.BoxGeometry(2.75, 1.5, 0.1), clayMat("#1E293B", 0.35));
-    tvFrame.position.set(-2.3, 1.55, -3.42);
+    tvFrame.position.set(-2.3, 1.62, -3.91);
     world.add(tvFrame);
 
     const tvScreen = new THREE.Mesh(
       new THREE.PlaneGeometry(2.55, 1.32),
       new THREE.MeshBasicMaterial({ map: makeChartTexture() }),
     );
-    tvScreen.position.set(-2.3, 1.55, -3.36);
+    tvScreen.position.set(-2.3, 1.62, -3.85);
     world.add(tvScreen);
 
     // 3. Central workstation desks (Manager + Teammate)
@@ -666,11 +745,9 @@ export function Office3DScene({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
 
-    // Animation loop + 3D-to-2D overlay coordinate projection
+    // Animate people and status halos directly in WebGL; React is not in the frame loop.
     let raf = 0;
-    let frameCount = 0;
     const t0 = performance.now();
-    const tmp = new THREE.Vector3();
 
     const animate = () => {
       raf = requestAnimationFrame(animate);
@@ -711,32 +788,6 @@ export function Office3DScene({
       }
 
       renderer.render(scene, camera);
-
-      // Sync projected 2D overlay coords every 2 frames to keep React ultra-light
-      frameCount++;
-      if (frameCount % 2 === 0 || frameCount === 1) {
-        const next: Record<AgentKey, { x: number; y: number; topY: number }> = {
-          scenario_director: { x: 26, y: 34, topY: 16 },
-          manager_agent: { x: 46, y: 40, topY: 22 },
-          teammate_agent: { x: 64, y: 52, topY: 34 },
-          client_agent: { x: 78, y: 66, topY: 48 },
-          evaluator_agent: { x: 28, y: 70, topY: 52 },
-        };
-        for (const k of AGENT_KEYS) {
-          const pos = STATIONS[k];
-          tmp.set(pos.x, pos.y + 0.1, pos.z).project(camera);
-          const sx = ((tmp.x + 1) / 2) * 100;
-          const sy = ((1 - tmp.y) / 2) * 100;
-          tmp.set(pos.x, pos.y + (pos.seated ? 1.6 : 1.55), pos.z).project(camera);
-          const topY = ((1 - tmp.y) / 2) * 100;
-          next[k] = {
-            x: Math.max(8, Math.min(92, sx)),
-            y: Math.max(12, Math.min(92, sy)),
-            topY: Math.max(6, Math.min(78, topY)),
-          };
-        }
-        setCoords(next);
-      }
     };
 
     animate();
@@ -751,126 +802,29 @@ export function Office3DScene({
     };
   }, []);
 
-  // Active speech bubble target
-  const bubbleKey: AgentKey | null = activeSpeakerKey ?? (session ? null : "scenario_director");
-  const bubbleCoord = bubbleKey ? coords[bubbleKey] : null;
-  const bubbleMeta = bubbleKey ? AGENT_META[bubbleKey] : null;
-
   return (
     <div
-      ref={wrapRef}
-      className={`wo-office-3d ${hovered ? "hovering" : ""}`}
+      className="wo-office-visual"
       role="region"
       aria-label="Interactive 3D virtual office"
     >
-      <canvas ref={canvasRef} className="wo-3d-canvas" />
-
-      {/* Accessible + fallback SVG layer aligned with projected 3D stations */}
-      <svg viewBox="0 0 1000 560" className="wo-office-svg" aria-label="Virtual office agent stations">
-        {!webglOk && (
-          <g>
-            <polygon points="180,95 850,95 760,480 90,480" fill="#F1F5F9" stroke="#CBD5E1" strokeWidth="3" />
-            <rect x="240" y="34" width="290" height="80" rx="10" fill="#FFFFFF" stroke="#E2E8F0" strokeWidth="2" />
-            <rect x="260" y="46" width="250" height="56" rx="6" fill="#1E293B" />
-          </g>
-        )}
+      <div ref={wrapRef} className={`wo-office-3d ${hovered ? "hovering" : ""}`}>
+        <canvas ref={canvasRef} className="wo-3d-canvas" aria-label="Open glass office with five AI colleagues" />
+        {!webglOk && <div className="wo-3d-fallback" aria-hidden="true">3D view unavailable</div>}
+      </div>
+      <div className="wo-agent-rail" role="group" aria-label="Select a workplace agent">
         {AGENT_KEYS.map(k => {
-          const c = coords[k];
           const meta = AGENT_META[k];
           const st = states[k]?.state ?? "not in use";
-          const cx = c.x * 10;
-          const cy = (c.y - 6) * 5.6;
           return (
-            <g
-              key={k}
-              className={`wo-avatar clickable${selected === k ? " sel" : ""}`}
-              role="button"
-              aria-label={`${meta.label}: ${st}`}
-              tabIndex={0}
-              onClick={() => onSelect(k)}
-              onKeyUp={e => {
-                if (e.key === "Enter" || e.key === " ") onSelect(k);
-              }}
-            >
-              <circle
-                cx={cx}
-                cy={cy}
-                r={32}
-                fill={webglOk ? "transparent" : meta.color}
-                opacity={webglOk ? 0.01 : 0.85}
-                stroke={selected === k ? meta.color : "transparent"}
-                strokeWidth={2}
-              />
-            </g>
+            <button key={k} type="button" className={`wo-agent-stop${selected === k ? " active" : ""}${activeSpeakerKey === k ? " speaking" : ""}`} onClick={() => onSelect(k)} aria-pressed={selected === k}>
+              <i className="wo-dot" style={{ background: STATE_COLOR[st] }} />
+              <span>{meta.short}</span>
+            </button>
           );
         })}
-      </svg>
-
-      {/* Crisp 3D-projected agent pills */}
-      {AGENT_KEYS.map(k => {
-        const c = coords[k];
-        const meta = AGENT_META[k];
-        const st = states[k]?.state ?? "not in use";
-        const isSel = selected === k;
-        const isWait = st === "waiting for the candidate" || activeSpeakerKey === k;
-        return (
-          <button
-            key={k}
-            type="button"
-            className={`wo-3d-pill ${isSel ? "sel" : ""} ${isWait ? "waiting" : ""}`}
-            style={{ left: `${c.x}%`, top: `${c.y}%` }}
-            onClick={() => onSelect(k)}
-          >
-            <i className="wo-dot" style={{ background: STATE_COLOR[st] }} />
-            <span className="wo-3d-pill-name">{meta.short}</span>
-            <span className="wo-3d-pill-tag">{k === "scenario_director" ? "DIRECTOR" : "AGENT"}</span>
-          </button>
-        );
-      })}
-
-      {/* Floating NEEDS YOU speech bubble above the active speaking agent */}
-      {bubbleKey && bubbleCoord && bubbleMeta && (
-        <div
-          className="wo-speech-bubble"
-          style={{
-            left: `${Math.max(24, Math.min(76, bubbleCoord.x))}%`,
-            top: `${Math.max(24, bubbleCoord.topY - 2)}%`,
-          }}
-        >
-          <div className="wo-sb-head">
-            <span className="wo-sb-badge">{currentEvent ? "NEEDS YOU" : "LOUNGE"}</span>
-            <strong>{currentEvent ? currentEvent.speaker : bubbleMeta.label}</strong>
-          </div>
-          <p className="wo-sb-text">
-            {currentEvent
-              ? currentEvent.text.slice(0, 125) + (currentEvent.text.length > 125 ? "…" : "")
-              : "All 5 workplace agents are stationed here. Start a simulation below to collaborate."}
-          </p>
-          <div className="wo-sb-actions">
-            <button
-              type="button"
-              className="wo-sb-btn ghost"
-              onClick={() => (onInspectAgent ? onInspectAgent(bubbleKey) : onSelect(bubbleKey))}
-            >
-              Inspect
-            </button>
-            {currentEvent && onFocusReply && (
-              <button type="button" className="wo-sb-btn primary" onClick={onFocusReply}>
-                Reply
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Subtle 3D view controls */}
-      <div className="wo-3d-controls">
-        <span className="wo-3d-hint">Drag to rotate 3D office · Click any agent</span>
-        {Math.abs(orbitOffset) > 0.02 && (
-          <button type="button" className="wo-3d-reset" onClick={() => setOrbitOffset(0)}>
-            Reset view
-          </button>
-        )}
+        <span className="wo-3d-hint">Drag to look around</span>
+        {Math.abs(orbitOffset) > 0.02 && <button type="button" className="wo-3d-reset" onClick={() => setOrbitOffset(0)}>Reset view</button>}
       </div>
     </div>
   );

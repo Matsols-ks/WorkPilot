@@ -15,65 +15,51 @@ class StakeholderAgent(Agent):
     def next_message(self, blueprint, plan_turn, transcript, asked_questions,
                      candidate_reply: str, sid: str | None = None,
                      avoid_hint: str | None = None,
-                     question_history: list | None = None) -> AgentEvent:
+                     question_history: list | None = None,
+                     speed_mode: str = "full",
+                     on_delta=None, on_reset=None) -> AgentEvent:
         persona = {
             "manager": blueprint.manager_persona,
             "teammate": blueprint.teammate_persona,
             "client": blueprint.client_persona,
         }[self.stakeholder]
-        convo = ""
+        # Single chronological transcript (no duplicate decisions/asked blocks)
+        convo_lines = []
         for t in transcript:
-            convo += f"[{t['speaker']}]: {t['text']}\n"
-        decisions = [t["reply"] for t in transcript if t.get("reply")]
-        decisions_text = "\n".join(f"- {d}" for d in decisions) or "(none yet)"
-        history_text = "\n".join("- " + q for q in (question_history or []))
-        asked_block = "\n".join("- " + q for q in asked_questions) or "(none yet)"
+            convo_lines.append(f"[{t['speaker']}]: {t['text']}")
+            if t.get("reply"):
+                convo_lines.append(f"[Candidate]: {t['reply']}")
+        convo = "\n".join(convo_lines) or "(opening message)"
+        hist_snips = [q.strip()[:100] for q in (question_history or [])[:5] if q and q.strip()]
         history_block = (
-            "Questions asked in the candidate's recent previous sessions (also avoid these):\n"
-            + history_text
-            if history_text
-            else ""
+            "\nAvoid questions asked in previous sessions:\n- " + "\n- ".join(hist_snips)
+            if hist_snips else ""
         )
-        user = f"""Scenario:
-title: {blueprint.scenario_title} — {blueprint.company} ({blueprint.industry})
-candidate role: {blueprint.job_role}
-central problem: {blueprint.central_problem}
-constraints: {'; '.join(blueprint.constraints)}
-deadline: {blueprint.key_deadline}
-conflict: {blueprint.stakeholder_conflict}
-
-You are {persona.name} — {persona.role}.
-personality: {persona.personality}
-speaking style: {persona.speaking_style}
-
-Full conversation so far (most recent last):
-{convo or '(the simulation is just starting)'}
-
-Decisions/commitments the candidate has made so far:
-{decisions_text}
-
-Your planned intent for THIS message: {plan_turn.intent}
-Competencies this turn should assess: {', '.join(plan_turn.assesses)}
-
-The candidate's most recent reply, which you must react to directly:
-"{candidate_reply or '(no reply yet — this is the opening message)'}"
-
-Questions already asked in this session (do NOT repeat or trivially rephrase any):
-{asked_block}
-{history_block}
-
-Write your next single message as {persona.name}. It must:
-- fit your role ({self.stakeholder}) and speaking style,
-- react to the candidate's last reply and be consistent with their decisions so far,
-- introduce a meaningful decision the candidate must make,
-- follow your intent UNLESS the candidate's decisions make it unrealistic — in
-  that case adapt the intent naturally while keeping the scenario coherent,
-- be a realistic workplace message (channel appropriate to your role).
-Output ONLY a JSON object matching the schema. `prompt` is the short instruction
-shown to the candidate ("Reply to X — ..."), `reacts_to` is one short clause."""
+        is_fast = speed_mode == "fast"
+        length_rule = "concise realistic message (40-75 words)" if is_fast else "realistic detailed message (70-130 words)"
+        user = (
+            f"Scenario: {blueprint.scenario_title} — {blueprint.company} ({blueprint.industry}), role: {blueprint.job_role}\n"
+            f"Problem: {blueprint.central_problem}\n"
+            f"Constraints: {'; '.join(blueprint.constraints)} | Deadline: {blueprint.key_deadline}\n"
+            f"Conflict: {blueprint.stakeholder_conflict}\n\n"
+            f"You are {persona.name} ({persona.role}). Personality: {persona.personality}. Style: {persona.speaking_style}\n\n"
+            f"Transcript so far:\n{convo}\n\n"
+            f"Latest candidate reply to react to directly:\n\"{candidate_reply or '(none yet)'}\"\n"
+            f"Planned intent: {plan_turn.intent} | Assesses: {', '.join(plan_turn.assesses)}"
+            f"{history_block}\n\n"
+            f"Write your next single {length_rule} as {persona.name} ({self.stakeholder}). "
+            f"React to the candidate's reply, stay consistent with their commitments, never repeat a question, "
+            f"and adapt intent if needed. Output ONLY JSON with \"message\" as the FIRST key, followed by "
+            f"\"speaker\", \"channel\", \"prompt\", \"reacts_to\"."
+        )
         if avoid_hint:
-            user += "\n\nIMPORTANT: " + avoid_hint
-        return self.call(self.system, user, AgentEvent, sid=sid)
+            user += "\nIMPORTANT: " + avoid_hint
+        max_tok = 380 if is_fast else 650
+        if on_delta is not None:
+            return self.call_stream(
+                self.system, user, AgentEvent, sid=sid, max_tokens=max_tok,
+                on_delta=on_delta, on_reset=on_reset, stream_field="message")
+        return self.call(self.system, user, AgentEvent, sid=sid, max_tokens=max_tok)
 
 
 class ManagerAgent(StakeholderAgent):

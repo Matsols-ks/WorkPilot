@@ -19,6 +19,7 @@ export function agentState(
   status: SessionAgentsStatus | null,
   generating: boolean,
   currentSpeakerStakeholder: string | null,
+  generatingAgent?: AgentKey | null,
 ): { state: AgentState; note: string } {
   if (!session) {
     return { state: "not in use", note: "Ready in lounge — start a simulation to begin." };
@@ -37,11 +38,15 @@ export function agentState(
   }
   const info = status.agents[key];
   if (!info) return { state: "not in use", note: "No calls recorded in this session." };
+  if (generating && generatingAgent) {
+    if (key === generatingAgent) {
+      return { state: "generating", note: key === "evaluator_agent" ? "Evaluating responses…" : "Generating a response…" };
+    }
+  } else if (generating && key !== "scenario_director") {
+    return { state: "generating", note: "Generating a response…" };
+  }
   if (info.status === "FAILED") {
     return { state: "failed", note: info.last_error || "Last call failed." };
-  }
-  if (generating && key !== "scenario_director") {
-    return { state: "generating", note: "Generating a response…" };
   }
   if (currentSpeakerStakeholder && key === `${currentSpeakerStakeholder}_agent`) {
     return { state: "waiting for the candidate", note: "Message sent — waiting for your reply." };
@@ -75,11 +80,11 @@ export function Sidebar({
     : 0;
   return (
     <aside className="wo-sidebar" aria-label="WorkPilot navigation">
-      <div className="wo-logo"><span className="wo-logo-mark">🧭</span> Chat Rooms</div>
+      <div className="wo-logo"><span className="wo-logo-mark">W</span> WORKSPACE</div>
 
       <div className="wo-lounge-card" onClick={() => onSelectAgent?.("scenario_director")} role="button" tabIndex={0}
            onKeyUp={e => { if (e.key === "Enter" || e.key === " ") onSelectAgent?.("scenario_director"); }}>
-        <span className="wo-lounge-ico">☕</span>
+        <span className="wo-lounge-ico" aria-hidden="true">L</span>
         <div>
           <strong>Lounge</strong>
           <div className="wo-lounge-sub">5 agents · {activeCount} active in session</div>
@@ -88,7 +93,7 @@ export function Sidebar({
 
       <nav className="wo-nav">
         <button className="wo-nav-primary" onClick={onNew}>＋ New simulation</button>
-        <button onClick={onHistory}>📈 Performance history</button>
+        <button onClick={onHistory}><span className="nav-glyph" aria-hidden="true">↗</span> Performance history</button>
       </nav>
 
       <div className="wo-section-label">ROOM LIST <span className="wo-count">{AGENT_KEYS.length}</span></div>
@@ -136,17 +141,13 @@ export function Sidebar({
 
 // ------------------------------------------------------------- office scene
 export function OfficeScene({
-  selected, onSelect, states, activeSpeakerKey, currentEvent, session, onFocusReply, onInspectAgent,
+  selected, onSelect, states, activeSpeakerKey, session,
 }: {
   selected: AgentKey | null;
   onSelect: (k: AgentKey) => void;
   states: Record<AgentKey, { state: AgentState; note: string }>;
-  disabled?: boolean;
   activeSpeakerKey?: AgentKey | null;
-  currentEvent?: Event | null;
   session?: Session | null;
-  onFocusReply?: () => void;
-  onInspectAgent?: (k: AgentKey) => void;
 }) {
   const activeMeta = selected ? AGENT_META[selected] : AGENT_META.scenario_director;
   const activeKey = selected ?? "scenario_director";
@@ -170,10 +171,6 @@ export function OfficeScene({
         onSelect={onSelect}
         states={states}
         activeSpeakerKey={activeSpeakerKey ?? null}
-        currentEvent={currentEvent ?? null}
-        session={session ?? null}
-        onFocusReply={onFocusReply}
-        onInspectAgent={onInspectAgent}
       />
 
       <div className="wo-office-caption">
@@ -406,10 +403,11 @@ export function useAgentStates(
   status: SessionAgentsStatus | null,
   generating: boolean,
   currentSpeakerStakeholder: string | null,
+  generatingAgent?: AgentKey | null,
 ): Record<AgentKey, { state: AgentState; note: string }> {
   return useMemo(() => {
     const out = {} as Record<AgentKey, { state: AgentState; note: string }>;
-    for (const k of AGENT_KEYS) out[k] = agentState(k, session, status, generating, currentSpeakerStakeholder);
+    for (const k of AGENT_KEYS) out[k] = agentState(k, session, status, generating, currentSpeakerStakeholder, generatingAgent);
     return out;
-  }, [session, status, generating, currentSpeakerStakeholder]);
+  }, [session, status, generating, currentSpeakerStakeholder, generatingAgent]);
 }

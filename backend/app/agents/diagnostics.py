@@ -48,6 +48,8 @@ def _conn():
 def init():
     with _lock, _conn() as conn:
         conn.execute(SCHEMA)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_traces_sid ON agent_traces(sid, id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_traces_agent ON agent_traces(agent, id DESC)")
 
 
 def record(sid: str, agent: str, model: str, status: str,

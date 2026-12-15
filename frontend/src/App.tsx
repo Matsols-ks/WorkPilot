@@ -23,6 +23,7 @@ export default function App() {
   const [sessionsList, setSessionsList] = useState<SessionListItem[]>([]);
   const [selectedAgent, setSelectedAgent] = useState<AgentKey | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [streamingAgent, setStreamingAgent] = useState<AgentKey | null>(null);
   const [navOpen, setNavOpen] = useState(false);      // mobile sidebar drawer
   const [inspOpen, setInspOpen] = useState(false);    // mobile inspector panel
 
@@ -57,12 +58,13 @@ export default function App() {
   };
   useEffect(() => { refreshLists(); }, [phase, session?.stage]);
 
-  // Current-session agent status ONLY (a previous session's HEALTHY is never
-  // shown as proof for this one).
+  // Current-session agent status ONLY — fetched when session state/turns progress
+  // (avoids redundant 5s background polling while idle or mid-stream).
   useEffect(() => {
     if (!session || session.mode !== "ai" || !session.id) { setSessionStatus(null); setTraces([]); return; }
+    if (generating) return;
     let stop = false;
-    const tick = () => Promise.all([
+    Promise.all([
       api.sessionAgentsStatus(session.id).catch(() => null),
       api.agentTraces(session.id).then(r => r.traces).catch(() => []),
     ]).then(([st, tr]) => {
@@ -70,10 +72,8 @@ export default function App() {
       if (st) setSessionStatus(st);
       setTraces(tr);
     });
-    tick();
-    const id = window.setInterval(tick, 5000);
-    return () => { stop = true; window.clearInterval(id); };
-  }, [session?.id, session?.mode, session?.stage, phase]);
+    return () => { stop = true; };
+  }, [session?.id, session?.mode, session?.stage, session?.answered, phase, generating]);
 
   // Global monitor only for the landing screen (before any session exists).
   useEffect(() => {
@@ -114,19 +114,19 @@ export default function App() {
 
   const evaluate = async () => {
     if (!session) return;
-    setGenerating(true);
+    setGenerating(true); setStreamingAgent("evaluator_agent");
     try {
       const res = await api.evaluate(session.id);
       setSession(res.session);
       setPhase("report");
     } catch (e) {
       setError((e as Error).message);
-    } finally { setGenerating(false); }
+    } finally { setGenerating(false); setStreamingAgent(null); }
   };
 
   const restart = () => {
     setSession(null); setCurrentEvent(null); setSessionStatus(null);
-    setTraces([]); setSelectedAgent(null); setPhase("landing");
+    setTraces([]); setSelectedAgent(null); setStreamingAgent(null); setPhase("landing");
   };
 
   const openHistory = () => { setPrevPhase(phase); setPhase("history"); setNavOpen(false); };
@@ -144,11 +144,13 @@ export default function App() {
   const currentStakeholder = currentEvent?.speaker?.toLowerCase().includes("manager") ? "manager"
     : currentEvent?.speaker?.toLowerCase().includes("teammate") ? "teammate"
     : currentEvent?.speaker?.toLowerCase().includes("client") ? "client" : null;
-  const activeSpeakerKey: AgentKey | null = phase === "events" && currentStakeholder
-    ? (`${currentStakeholder}_agent` as AgentKey)
-    : phase === "briefing" ? "scenario_director"
-    : phase === "report" ? "evaluator_agent" : null;
-  const states = useAgentStates(session, sessionStatus, generating, currentStakeholder);
+  const activeSpeakerKey: AgentKey | null = generating && streamingAgent
+    ? streamingAgent
+    : phase === "events" && currentStakeholder
+      ? (`${currentStakeholder}_agent` as AgentKey)
+      : phase === "briefing" ? "scenario_director"
+      : phase === "report" ? "evaluator_agent" : null;
+  const states = useAgentStates(session, sessionStatus, generating, currentStakeholder, streamingAgent);
 
   const focusReply = () => {
     if (phase === "briefing") {
@@ -166,14 +168,14 @@ export default function App() {
   return (
     <div className="wo-app">
       <header className="wo-topbar">
-        <button className="wo-burger" aria-label="Open navigation" onClick={() => setNavOpen(v => !v)}>☰</button>
-        <span className="wo-brand">🧭 WorkPilot</span>
+        <button className="wo-burger" aria-label="Open navigation" onClick={() => setNavOpen(v => !v)}><span aria-hidden="true">☰</span></button>
+        <span className="wo-brand"><span className="brand-mark" aria-hidden="true">W</span> WorkPilot <span className="brand-version">V1</span></span>
         <span className="wo-top-meta">
           {session
-            ? `${session.mode === "ai" ? "AI Simulation" : "DEMO MODE (fixed scenario)"} · ${session.blueprint ? session.blueprint.scenario_title : "Launch Rescue"} · ${session.id}`
+            ? `${session.mode === "ai" ? `AI Simulation (${session.speed_mode === "fast" ? "Fast" : "Full"})` : "DEMO MODE (fixed scenario)"} · ${session.blueprint ? session.blueprint.scenario_title : "Launch Rescue"} · ${session.id}`
             : "AI-native 3D virtual office simulator"}
         </span>
-        <button className="wo-burger" aria-label="Open inspector" onClick={() => setInspOpen(v => !v)}>⚙ Agents</button>
+        <button className="wo-burger inspector-toggle" aria-label="Open inspector" onClick={() => setInspOpen(v => !v)}><span aria-hidden="true">◎</span> Agents</button>
       </header>
       <div className={`wo-layout ${navOpen ? "nav-open" : ""} ${inspOpen ? "insp-open" : ""}`}>
         <div className="wo-scrim" onClick={() => { setNavOpen(false); setInspOpen(false); }} />
@@ -182,35 +184,39 @@ export default function App() {
                  status={sessionStatus} selectedAgent={selectedAgent}
                  onSelectAgent={(k) => { setSelectedAgent(k); setNavOpen(false); }} />
         <main className="wo-center">
-          <div className="wo-progress">
-            {session && phase !== "landing" && (
+          {session && phase !== "landing" && (
+            <div className="wo-progress">
               <div className="wo-progress-bar">
                 <div className="wo-progress-fill" style={{
                   width: `${Math.round(((session.answered) / Math.max(session.total ?? 5, 1)) * 100)}%`,
                 }} />
                 <span>{session.answered}/{session.total ?? 5} turns answered</span>
               </div>
-            )}
-          </div>
-          {phase !== "history" && phase !== "report" && (
+            </div>
+          )}
+          {phase !== "history" && phase !== "report" && phase !== "landing" && (
             <OfficeScene selected={selectedAgent} onSelect={setSelectedAgent}
-                         states={states} disabled={false}
+                         states={states}
                          activeSpeakerKey={activeSpeakerKey}
-                         currentEvent={phase === "events" ? currentEvent : null}
-                         session={session}
-                         onFocusReply={focusReply}
-                         onInspectAgent={(k) => { setSelectedAgent(k); setInspOpen(true); }} />
+                         session={session} />
           )}
           {phase === "landing" && (
             <Landing onStart={start} loading={loading} error={error} onHistory={openHistory} />
           )}
+          {phase === "landing" && (
+            <OfficeScene selected={selectedAgent} onSelect={setSelectedAgent}
+                         states={states} activeSpeakerKey={activeSpeakerKey}
+                         session={session} />
+          )}
           {phase === "briefing" && session && (
             <Briefing briefing={session.briefing} onBegin={begin}
-                      mode={session.mode} context={session.blueprint} />
+                      mode={session.mode} speedMode={session.speed_mode} context={session.blueprint} />
           )}
           {phase === "events" && session && (
             <Conversation key={session.id} session={session} currentEvent={currentEvent}
                           onReplied={(s, next) => { setSession(s); setCurrentEvent(next); }}
+                          onSessionPatch={(s) => setSession(s)}
+                          onStreamingAgent={(ak) => setStreamingAgent((ak as AgentKey | null))}
                           onRetry={retry} onBusy={setGenerating}
                           onFinish={() => setPhase("plan")} agents={agents} />
           )}

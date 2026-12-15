@@ -65,7 +65,7 @@ def validate_plan(conv_plan) -> str | None:
     return None
 
 
-def _repair_plan(director, blueprint, conv_plan, sid):
+def _repair_plan(director, blueprint, conv_plan, sid, speed_mode: str = "full"):
     """Validate the plan; ask the SAME director to redesign it when invalid.
     Returns a valid plan, or None when the repair budget is exhausted."""
     for i in range(PLAN_REPAIRS + 1):
@@ -74,26 +74,28 @@ def _repair_plan(director, blueprint, conv_plan, sid):
             return conv_plan
         if i == PLAN_REPAIRS:
             return None
-        conv_plan = director.design_plan(blueprint, sid=sid)
+        conv_plan = director.design_plan(blueprint, sid=sid, speed_mode=speed_mode)
     return None
 
 
-def start_session(selections: dict) -> dict:
+def start_session(selections: dict, speed_mode: str = "full") -> dict:
     """Generate a fresh, unique scenario and the opening event."""
-    provider = llm_provider.get_provider()
+    speed_mode = "fast" if speed_mode == "fast" else "full"
+    provider = llm_provider.get_scenario_provider(speed_mode)
     if provider is None:
         raise OrchestrationError(
             "AI simulation mode requires a working LLM. No LLM_API_KEY is "
             "configured on the server. Start a Demo Mode session instead, or "
             "configure LLM_API_KEY / LLM_BASE_URL / LLM_MODEL.")
-    director = ScenarioDirector(provider)
-    recent = db.recent_blueprints(limit=8)
+    plan_provider = llm_provider.get_plan_provider(speed_mode)
+    st_provider = llm_provider.get_stakeholder_provider(speed_mode)
+    director = ScenarioDirector(provider, plan_provider=plan_provider)
+    recent, recent_qs = db.recent_context(blueprint_limit=8, question_limit=6)
     recent_problems = [r.get("central_problem", "") for r in recent]
     recent_fps = [uniqueness.fingerprint_from_row(r) for r in recent]
-    recent_qs = db.recent_questions(limit=30)
 
     # Session row first: the Director's calls are traced with the real session id.
-    stub = {"mode": "ai", "stage": "events", "selections": selections,
+    stub = {"mode": "ai", "speed_mode": speed_mode, "stage": "events", "selections": selections,
             "blueprint": None, "conv_plan": None, "briefing": None,
             "events": [], "responses": [], "plan": None,
             "luxor_result": None, "report": None}
@@ -103,8 +105,8 @@ def start_session(selections: dict) -> dict:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
                 blueprint, conv_plan = director.generate(
-                    selections, recent_problems, sid=sid)
-                conv_plan = _repair_plan(director, blueprint, conv_plan, sid)
+                    selections, recent_problems, sid=sid, speed_mode=speed_mode)
+                conv_plan = _repair_plan(director, blueprint, conv_plan, sid, speed_mode=speed_mode)
             except (AgentError, LLMError) as e:
                 raise OrchestrationError(str(e)) from e
             if conv_plan is None:
@@ -114,10 +116,10 @@ def start_session(selections: dict) -> dict:
             if uniqueness.duplicates_among(fp, recent_fps):
                 last_error = "duplicate scenario generated"
                 continue
-            state = _new_state(selections, blueprint, conv_plan)
+            state = _new_state(selections, blueprint, conv_plan, speed_mode=speed_mode)
             state["id"] = sid
             try:
-                state = _generate_next_event(state, question_history=recent_qs)
+                state = _generate_next_event(state, provider=st_provider, question_history=recent_qs)
             except (AgentError, LLMError) as e:
                 raise OrchestrationError(str(e)) from e
             db.save_session(sid, state)
@@ -132,9 +134,10 @@ def start_session(selections: dict) -> dict:
         raise
 
 
-def _new_state(selections, blueprint, conv_plan) -> dict:
+def _new_state(selections, blueprint, conv_plan, speed_mode: str = "full") -> dict:
     return {
         "mode": "ai",
+        "speed_mode": speed_mode,
         "stage": "events",
         "selections": selections,
         "blueprint": blueprint.model_dump(),
@@ -160,17 +163,32 @@ def plan_turn(state: dict, n: int):
     return turns.get(n)
 
 
-def _generate_next_event(state: dict, provider=None, question_history=None) -> dict:
-    """Generate the next adaptive stakeholder message (turn N).
+def next_turn_meta(state: dict) -> dict | None:
+    """Return speaker/channel/agent metadata for the upcoming turn before generating."""
+    n = len(state.get("events", [])) + 1
+    turn = plan_turn(state, n)
+    if not turn:
+        return None
+    bp = state.get("blueprint") or {}
+    st = turn["stakeholder"]
+    persona = bp.get(f"{st}_persona") or {}
+    name = persona.get("name") or st.capitalize()
+    return {
+        "turn": n,
+        "total": total_turns(state),
+        "stakeholder": st,
+        "agent": f"{st}_agent",
+        "speaker": f"{name} ({st.capitalize()})",
+    }
 
-    The generated question is checked against the questions already asked in
-    this session AND the questions asked in recent sessions. On an exact or
-    near-duplicate the SAME agent is asked to regenerate (limited attempts);
-    no hardcoded question is ever substituted.
-    """
+
+def _generate_next_event(state: dict, provider=None, question_history=None,
+                         on_delta=None, on_reset=None) -> dict:
+    """Generate the next adaptive stakeholder message (turn N)."""
     from .base import AgentError
     from .schemas import PlanTurn
-    provider = provider or llm_provider.get_provider()
+    speed_mode = state.get("speed_mode", "full")
+    provider = provider or llm_provider.get_stakeholder_provider(speed_mode)
     if provider is None:
         raise OrchestrationError("AI session resumed but no LLM is configured.")
     blueprint = _blueprint(state)
@@ -193,7 +211,8 @@ def _generate_next_event(state: dict, provider=None, question_history=None) -> d
     sid = state.get("id")
     try:
         ev, regens = _generate_unique_message(
-            agent, blueprint, turn, transcript, asked, history, last_reply, sid)
+            agent, blueprint, turn, transcript, asked, history, last_reply, sid,
+            speed_mode=speed_mode, on_delta=on_delta, on_reset=on_reset)
     except (AgentError, LLMError) as e:
         raise OrchestrationError(str(e)) from e
     state["events"].append({
@@ -206,28 +225,26 @@ def _generate_next_event(state: dict, provider=None, question_history=None) -> d
 
 
 def _generate_unique_message(agent, blueprint, turn, transcript, asked,
-                             history, last_reply, sid):
-    """Call the stakeholder agent, regenerating on duplicate questions.
-
-    Returns (AgentEvent, regens) where regens is the number of extra
-    regeneration attempts that were needed (0 = first try accepted)."""
-    from .base import AgentError
-    avoid = asked + history
+                             history, last_reply, sid, speed_mode: str = "full",
+                             on_delta=None, on_reset=None):
+    """Call the stakeholder agent, regenerating on duplicate questions."""
     attempts = 0
     hint = None
     while True:
         attempts += 1
+        use_stream = on_delta if attempts == 1 else None
         ev = agent.next_message(blueprint, turn, transcript, asked,
                                 last_reply, sid=sid, avoid_hint=hint,
-                                question_history=history)
+                                question_history=history, speed_mode=speed_mode,
+                                on_delta=use_stream, on_reset=on_reset)
         dup_in_session = uniqueness.is_duplicate_question(ev.message, asked)
         dup_in_history = uniqueness.is_duplicate_question(ev.message, history)
         if not (dup_in_session or dup_in_history):
             return ev, attempts - 1
         if attempts > QUESTION_REGENS:
-            # Budget exhausted: keep the agent's own latest output (it is still
-            # genuinely agent-generated) — never a hardcoded question.
             return ev, attempts - 1
+        if on_reset and attempts == 1:
+            on_reset()
         hint = (
             "Your previous message was too similar to a question that was "
             "already asked. Ask something meaningfully different — a new angle, "
@@ -245,7 +262,8 @@ def total_turns(state: dict) -> int:
 
 def evaluate(state: dict, sid: str) -> dict:
     """Run the Evaluator Agent and harden its output into the final report."""
-    provider = llm_provider.get_evaluator_provider()
+    speed_mode = state.get("speed_mode", "full")
+    provider = llm_provider.get_evaluator_provider(speed_mode)
     if provider is None:
         raise OrchestrationError(
             "AI evaluation requires a working LLM (no LLM_API_KEY configured).")
@@ -258,7 +276,8 @@ def evaluate(state: dict, sid: str) -> dict:
         for e in state["events"]
     ]
     try:
-        result = evaluator.evaluate(blueprint, transcript, state.get("plan"), sid=sid)
+        result = evaluator.evaluate(
+            blueprint, transcript, state.get("plan"), sid=sid, speed_mode=speed_mode)
     except (AgentError, LLMError) as e:
         raise OrchestrationError(str(e)) from e
 

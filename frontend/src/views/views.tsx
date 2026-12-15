@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from "react";
 import type {
   AgentsStatus, Briefing, Event, HistoryEntry, LuxorResult, Plan, PlanTask,
-  Report, ScenarioContext, Session, StartOptions,
+  Report, ScenarioContext, Session, SpeedMode, StartOptions,
 } from "../types";
 import { DIFFICULTIES, INDUSTRIES, ROLES, SCENARIO_TYPES, isAiReport } from "../types";
-import { api } from "../api";
+import { api, type LlmStatusInfo, type StreamStartMeta } from "../api";
 
 // ---------- Landing (selectors + AI vs Demo) ----------
 export function Landing({ onStart, loading, error, onHistory }: {
@@ -13,31 +13,73 @@ export function Landing({ onStart, loading, error, onHistory }: {
   error: string | null;
   onHistory: () => void;
 }) {
-  const [mode, setMode] = useState<"demo" | "ai">("ai");
+  const [startKind, setStartKind] = useState<"demo" | "ai" | null>(null);
+  const [speedMode, setSpeedMode] = useState<SpeedMode>("fast");
   const [role, setRole] = useState(ROLES[0]);
   const [industry, setIndustry] = useState(INDUSTRIES[0]);
   const [difficulty, setDifficulty] = useState(DIFFICULTIES[1]);
   const [stype, setStype] = useState(SCENARIO_TYPES[7]);
-  const [llm, setLlm] = useState<{ connected: boolean; model: string | null; note: string } | null>(null);
+  const [llm, setLlm] = useState<LlmStatusInfo | null>(null);
 
   useEffect(() => {
     api.llmStatus().then(setLlm).catch(() => setLlm(null));
   }, []);
 
-  return (
-    <div className="card center">
-      <div className="logo">🧭 WorkPilot</div>
-      <p className="tagline">Practice real workplace challenges with AI stakeholders.</p>
+  const activeModels = llm?.models ? llm.models[speedMode] : null;
+  const difficultyNotes: Record<string, string> = {
+    beginner: "Guided challenge with clear objectives and space to ask questions.",
+    intermediate: "A realistic workday with competing priorities and stakeholder needs.",
+    "high pressure": "Time-sensitive decisions, ambiguity, and escalation risk.",
+  };
+  const scenarioNotes: Record<string, string> = {
+    "customer escalation": "Address a customer concern while aligning an internal response.",
+    "missed deadline": "Reset expectations and recover a delivery plan after a slip.",
+    "budget reduction": "Reprioritise work as available budget or capacity changes.",
+    "team conflict": "Bring different viewpoints together around a workable decision.",
+    "unexpected technical blocker": "Protect delivery when a critical technical issue emerges.",
+    "vendor failure": "Manage delivery risk when an external partner misses a commitment.",
+    "scope change": "Assess a new request against impact, time, and current commitments.",
+    "operational incident": "Coordinate a calm, structured response to a live issue.",
+  };
 
-      <div className="panel">
-        <strong>AI Simulation</strong>
+  return (
+    <div className="card center landing-card">
+      <div className="landing-hero">
+        <span className="eyebrow"><i className="status-spark" /> AI WORKPLACE SIMULATOR · V1</span>
+        <h1 className="logo">Build confidence<br /><span>before the room.</span></h1>
+        <p className="tagline">Practice the conversations, decisions, and trade-offs that shape real work.</p>
+        <div className="landing-proof"><span>01 <b>Meet the challenge</b></span><span>02 <b>Work with stakeholders</b></span><span>03 <b>Review your performance</b></span></div>
+      </div>
+
+      <div className="panel setup-panel">
+        <div className="setup-heading"><div><span className="eyebrow">YOUR NEXT CHALLENGE</span><h2>Prepare your simulation</h2></div><span className="live-tag">LIVE AI</span></div>
         {llm && (
           <p className="meta">
             {llm.connected
-              ? `LLM configured (model: ${llm.model}). Every scenario and stakeholder message is generated live.`
+              ? `LLM configured (${activeModels ? `${activeModels.scenario} / ${activeModels.stakeholder}` : `model: ${llm.model}`}). Every scenario and stakeholder message is generated live.`
               : `AI mode unavailable: ${llm.note}`}
           </p>
         )}
+        <div className="wo-speed-row" role="group" aria-label="Simulation speed mode">
+          <button
+            type="button"
+            className={"wo-speed-btn" + (speedMode === "fast" ? " active" : "")}
+            onClick={() => setSpeedMode("fast")}
+            disabled={loading}
+          >
+            <strong><span className="mode-index">01</span> Fast Mode</strong>
+            <span>Low-latency streaming · 5 concise turns · full evaluation</span>
+          </button>
+          <button
+            type="button"
+            className={"wo-speed-btn" + (speedMode === "full" ? " active" : "")}
+            onClick={() => setSpeedMode("full")}
+            disabled={loading}
+          >
+            <strong><span className="mode-index">02</span> Full Mode</strong>
+            <span>Richer scenario · detailed dialogue · deeper evaluation</span>
+          </button>
+        </div>
         <div className="grid2">
           <div>
             <label>Job role</label>
@@ -64,22 +106,31 @@ export function Landing({ onStart, loading, error, onHistory }: {
             </select>
           </div>
         </div>
-        <button className="btn primary" disabled={loading || (llm ? !llm.connected : false)}
-          onClick={() => onStart({ mode: "ai", role, industry, difficulty, scenario_type: stype })}>
-          {loading && mode === "ai" ? "Directing scenario…" : "Start AI Simulation"}
+        <div className="choice-context" aria-live="polite">
+          <div><span className="choice-symbol">{difficulty === "beginner" ? "01" : difficulty === "intermediate" ? "02" : "03"}</span><span><strong>{difficulty.replace(/\b\w/g, c => c.toUpperCase())} level</strong><small>{difficultyNotes[difficulty]}</small></span></div>
+          <div><span className="choice-symbol">↗</span><span><strong>{stype.replace(/\b\w/g, c => c.toUpperCase())}</strong><small>{scenarioNotes[stype]}</small></span></div>
+        </div>
+        <div className="selection-note">
+          {speedMode === "fast"
+            ? "Fast Mode optimizes prompts, token budgets, and streaming for immediate stakeholder replies."
+            : "Full Mode generates extended scenarios (5–7 turns), richer stakeholder replies, and higher-reasoning evaluation."}
+        </div>
+        <button className="btn primary start-button" disabled={loading || (llm ? !llm.connected : false)}
+          onClick={() => { setStartKind("ai"); onStart({ mode: "ai", speed_mode: speedMode, role, industry, difficulty, scenario_type: stype }); }}>
+          {loading && startKind === "ai" ? `Directing ${speedMode === "fast" ? "fast" : "full"} scenario…` : "Start AI Simulation"}
         </button>
         {llm && !llm.connected && (
           <p className="note">Start the Demo Mode below, or configure LLM_API_KEY on the server.</p>
         )}
       </div>
 
-      <div className="panel">
-        <strong>Demo Mode</strong>
+      <div className="panel demo-panel">
+        <div><strong>Try the original Launch Rescue scenario</strong>
         <p className="meta">The original fixed scenario “Junior Operations Associate —
-           Launch Rescue”. Deterministic, no AI involved — clearly labelled throughout.</p>
+           Launch Rescue”. A guided, deterministic exercise with no AI responses.</p></div>
         <button className="btn ghost" disabled={loading}
-          onClick={() => onStart({ mode: "demo" })}>
-          Start Demo Mode
+          onClick={() => { setStartKind("demo"); onStart({ mode: "demo" }); }}>
+          Open demo
         </button>
       </div>
 
@@ -90,16 +141,19 @@ export function Landing({ onStart, loading, error, onHistory }: {
 }
 
 // ---------- Briefing ----------
-export function Briefing({ briefing, onBegin, mode, context }: {
-  briefing: Briefing; onBegin: () => void; mode: "demo" | "ai"; context: ScenarioContext | null;
+export function Briefing({ briefing, onBegin, mode, speedMode, context }: {
+  briefing: Briefing; onBegin: () => void; mode: "demo" | "ai"; speedMode?: SpeedMode; context: ScenarioContext | null;
 }) {
   return (
-    <div className="card">
-      <h2>Scenario Briefing</h2>
+    <div className="card briefing-card">
+      <span className="eyebrow">SIMULATION BRIEFING · STEP 01</span><h1>Here’s the situation.</h1>
       <p className="meta">
         <span className={"badge " + (mode === "ai" ? "ok" : "warn")}>
           {mode === "ai" ? "AI SIMULATION — generated live by the Scenario Director" : "DEMO MODE — fixed deterministic scenario"}
         </span>
+        {mode === "ai" && (
+          <>{" "}<span className="badge">{speedMode === "fast" ? "FAST MODE" : "FULL MODE"}</span></>
+        )}
       </p>
       <div className="panel">
         <div className="meta">{briefing.company} · {briefing.product}</div>
@@ -156,8 +210,8 @@ export function AgentActivity({ status, compact }: { status: AgentsStatus | null
   );
 }
 
-// ---------- Conversation (workplace chat, adaptive) ----------
-export function Conversation({ session, currentEvent, onReplied, onFinish, agents, onRetry, onBusy }: {
+// ---------- Conversation (workplace chat, adaptive + progressive streaming) ----------
+export function Conversation({ session, currentEvent, onReplied, onFinish, agents, onRetry, onBusy, onStreamingAgent, onSessionPatch }: {
   session: Session;
   currentEvent: Event | null;
   onReplied: (session: Session, next: Event | null) => void;
@@ -165,11 +219,16 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
   agents: AgentsStatus | null;
   onRetry?: () => void;
   onBusy?: (busy: boolean) => void;
+  onStreamingAgent?: (agentKey: string | null) => void;
+  onSessionPatch?: (s: Session) => void;
 }) {
   const total = session.total ?? session.events.length;
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingReply, setPendingReply] = useState<string | null>(null);
+  const [streamMeta, setStreamMeta] = useState<StreamStartMeta | null>(null);
+  const [streamText, setStreamText] = useState("");
 
   if (!currentEvent) {
     return (
@@ -182,13 +241,45 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
   }
 
   const reply = async () => {
-    if (!text.trim()) { setError("Write a reply before sending."); return; }
-    setBusy(true); setError(null); onBusy?.(true);
+    const trimmed = text.trim();
+    if (!trimmed) { setError("Write a reply before sending."); return; }
+    setBusy(true); setError(null); setPendingReply(trimmed);
+    setStreamMeta(null); setStreamText("");
+    onBusy?.(true);
     try {
-      const res = await api.respond(session.id, currentEvent.id, text);
-      setText("");
-      onReplied(res.session, res.next_event);
+      await api.respondStream(session.id, currentEvent.id, trimmed, {
+        onStart: (meta) => {
+          setStreamMeta(meta);
+          onStreamingAgent?.(meta.agent);
+        },
+        onDelta: (chunk) => {
+          setStreamText(prev => prev + chunk);
+        },
+        onReset: () => {
+          setStreamText("");
+        },
+        onDone: (res) => {
+          setText("");
+          setPendingReply(null);
+          setStreamMeta(null);
+          setStreamText("");
+          onStreamingAgent?.(null);
+          onReplied(res.session, res.next_event);
+        },
+        onError: (msg, partialSession) => {
+          setPendingReply(null);
+          setStreamMeta(null);
+          setStreamText("");
+          onStreamingAgent?.(null);
+          if (partialSession) onSessionPatch?.(partialSession);
+          setError(msg);
+        },
+      });
     } catch (e) {
+      setPendingReply(null);
+      setStreamMeta(null);
+      setStreamText("");
+      onStreamingAgent?.(null);
       setError((e as Error).message);
     } finally { setBusy(false); onBusy?.(false); }
   };
@@ -202,6 +293,9 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
       <div className="card chat-main">
         <div className="progress" role="progressbar">
           Message {session.answered + 1} of {total}
+          {session.mode === "ai" && (
+            <span className="meta"> · {session.speed_mode === "fast" ? "Fast Mode" : "Full Mode"}</span>
+          )}
           <span className="meter"><span style={{ width: `${(session.answered / Math.max(total, 1)) * 100}%` }} /></span>
         </div>
         {session.events.slice(0, session.answered).map(ev => (
@@ -218,14 +312,28 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
             )}
           </React.Fragment>
         ))}
-        <div className="message other active-msg">
+        <div className={"message other" + (busy ? "" : " active-msg")}>
           <div className="who">{currentEvent.speaker} <span className="meta">· {currentEvent.channel}</span></div>
           <p>{currentEvent.text}</p>
         </div>
+        {pendingReply && (
+          <div className="message self">
+            <div className="who">You <span className="meta">· reply</span></div>
+            <p>{pendingReply}</p>
+          </div>
+        )}
         {busy && (
-          <div className="message other thinking" aria-live="polite">
-            <div className="who">{currentEvent.speaker}</div>
-            <p className="meta">{session.mode === "ai" ? "AI stakeholder is writing…" : "…"}</p>
+          <div className="message other streaming active-msg" aria-live="polite">
+            <div className="who">
+              {streamMeta ? streamMeta.speaker : (session.mode === "ai" ? "Next stakeholder" : currentEvent.speaker)}
+              <span className="meta"> · typing</span>
+              <span className="wo-typing-dots" aria-hidden="true"><span /><span /><span /></span>
+            </div>
+            {streamText ? (
+              <p className="wo-stream-text">{streamText}<span className="wo-stream-cursor" aria-hidden="true" /></p>
+            ) : (
+              <p className="meta">{session.mode === "ai" ? "Preparing response…" : "…"}</p>
+            )}
           </div>
         )}
         {error && <div className="alert error" role="alert">{error}</div>}
@@ -445,18 +553,22 @@ export function ReportView({ report, onRestart, onHistory }: {
   report: Report; onRestart: () => void; onHistory: () => void;
 }) {
   return (
-    <div className="card">
-      <h2>Performance Report</h2>
+    <div className="card report-card">
+      <div className="report-hero"><div><span className="eyebrow">WORKPILOT · PERFORMANCE REVIEW</span><h1>Performance report</h1>
       <p className="meta">
         {isAiReport(report)
           ? (report.overall != null ? `Overall ${report.overall.toFixed(1)} / 5` : "Overall: not enough assessed dimensions")
           : `Overall ${report.overall.toFixed(1)} / 5`} — simulation exercise only
       </p>
-      {isAiReport(report) && report.overall_summary && <p>{report.overall_summary}</p>}
+      {isAiReport(report) && report.overall_summary && <p>{report.overall_summary}</p>}</div>
+      <div className="overall-score"><strong>{report.overall == null ? "—" : report.overall.toFixed(1)}</strong><span>{report.overall == null ? "NOT ASSESSED" : "OUT OF 5"}</span><div className="score-track"><i style={{ width: `${Math.max(0, Math.min(100, (report.overall ?? 0) * 20))}%` }} /></div></div></div>
+      <section className="report-section"><span className="eyebrow">CORE COMPETENCIES</span><h2>How you showed up</h2><div className="competency-grid">
       {isAiReport(report)
         ? report.dimensions.map(d => <AiDim key={d.dimension} d={d} />)
         : report.dimensions.map(d => <DemoDim key={d.dimension} d={d} />)}
-      <h3>Strengths</h3>
+      </div></section>
+      <div className="report-insights">
+      <section className="insight-panel"><h3>Strengths</h3>
       <ul>{report.strengths.map(s => <li key={s}>{s}</li>)}</ul>
       {!isAiReport(report) && report.stretch_opportunities?.length ? (
         <>
@@ -467,8 +579,12 @@ export function ReportView({ report, onRestart, onHistory }: {
       <h3>Areas for improvement</h3>
       <ul>{report.areas_for_improvement.map(s => <li key={s}>{s}</li>)}</ul>
       {!isAiReport(report) && report.improvement_note ? <p className="note">{report.improvement_note}</p> : null}
+      </section>
+      <section className="insight-panel next-challenge">
       <h3>Recommended next challenge</h3>
       <p>{report.recommended_next_challenge}</p>
+      </section>
+      </div>
       <div className="panel small">
         <strong>Plan validation (separate from skill scores):</strong>{" "}
         {report.plan_validation.passed ? "passed" : "failed"} — {report.plan_validation.summary}
@@ -494,7 +610,7 @@ function Stars({ score }: { score: number | null }) {
 
 function DemoDim({ d }: { d: import("../types").DemoDimension }) {
   return (
-    <div className="dim">
+    <div className="dim competency-card">
       <div className="dim-head">
         <strong>{d.dimension[0].toUpperCase() + d.dimension.slice(1)}</strong>
         <Stars score={d.score} />
@@ -512,15 +628,15 @@ function DemoDim({ d }: { d: import("../types").DemoDimension }) {
 
 function AiDim({ d }: { d: import("../types").AiDimension }) {
   return (
-    <div className="dim">
+    <div className="dim competency-card">
       <div className="dim-head">
         <strong>{d.dimension[0].toUpperCase() + d.dimension.slice(1)}</strong>
         {d.assessed ? <Stars score={d.score} /> : <span className="badge warn">Not assessed</span>}
       </div>
       <p>{d.explanation}</p>
-      {d.what_went_well && <p className="note">✅ What went well: {d.what_went_well}</p>}
-      {d.what_to_improve && <p className="note">📈 To improve: {d.what_to_improve}</p>}
-      {d.recommendation && <p className="note">🎯 Recommendation: {d.recommendation}</p>}
+      {d.what_went_well && <p className="note"><strong>What went well</strong> · {d.what_went_well}</p>}
+      {d.what_to_improve && <p className="note"><strong>To improve</strong> · {d.what_to_improve}</p>}
+      {d.recommendation && <p className="note"><strong>Recommendation</strong> · {d.recommendation}</p>}
     </div>
   );
 }

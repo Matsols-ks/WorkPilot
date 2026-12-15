@@ -63,6 +63,12 @@ class ConversationPlan(BaseModel):
         return v
 
 
+class ScenarioBundle(BaseModel):
+    """Combined scenario + conversation plan used in Fast Mode (single LLM call)."""
+    blueprint: ScenarioBlueprint
+    conv_plan: ConversationPlan
+
+
 # -------------------------------------------------------------- next event
 class AgentEvent(BaseModel):
     """One adaptive stakeholder message generated after the candidate's reply."""

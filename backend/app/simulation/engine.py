@@ -27,10 +27,10 @@ def new_session() -> dict:
     return state
 
 
-def new_ai_session(selections: dict) -> dict:
+def new_ai_session(selections: dict, speed_mode: str = "full") -> dict:
     """AI Mode: Scenario Director -> uniqueness check -> adaptive conversation."""
     from ..agents import orchestrator
-    return orchestrator.start_session(selections)
+    return orchestrator.start_session(selections, speed_mode=speed_mode)
 
 
 def total_events(state: dict) -> int:
@@ -54,7 +54,8 @@ def current_event(state: dict):
     return None
 
 
-def respond(sid: str, event_id: str, text: str) -> dict:
+def _record_reply(sid: str, event_id: str, text: str) -> dict:
+    """Validate and append the candidate reply without invoking the LLM yet."""
     state = get(sid)
     text = (text or "").strip()
     if not text:
@@ -65,6 +66,11 @@ def respond(sid: str, event_id: str, text: str) -> dict:
     if ev is None or ev["id"] != event_id:
         raise SimulationError(f"event '{event_id}' is not the current pending event")
     state["responses"].append({"event_id": event_id, "text": text})
+    return state
+
+
+def respond(sid: str, event_id: str, text: str, on_delta=None, on_reset=None) -> dict:
+    state = _record_reply(sid, event_id, text)
     if state.get("mode") == "ai":
         # Adaptive: generate the NEXT stakeholder message only after this reply.
         # Failures surface honestly — no hardcoded fallback questions.
@@ -72,7 +78,8 @@ def respond(sid: str, event_id: str, text: str) -> dict:
         from ..agents.orchestrator import OrchestrationError
         try:
             state = orchestrator._generate_next_event(
-                state, question_history=db.recent_questions(limit=30))
+                state, question_history=db.recent_questions(limit=6),
+                on_delta=on_delta, on_reset=on_reset)
         except OrchestrationError as e:
             # Response saved; conversation cannot continue without the LLM.
             db.save_session(sid, state)
@@ -84,7 +91,8 @@ def respond(sid: str, event_id: str, text: str) -> dict:
     db.save_session(sid, state)
     return {"ok": True, "stage": state["stage"], "next_event": nxt,
             "progress": {"answered": len(state["responses"]),
-                         "total": total_events(state)}}
+                         "total": total_events(state)},
+            "state": state}
 
 
 def retry(sid: str) -> dict:
@@ -104,7 +112,7 @@ def retry(sid: str) -> dict:
     from ..agents.orchestrator import OrchestrationError
     try:
         state = orchestrator._generate_next_event(
-            state, question_history=db.recent_questions(limit=30))
+            state, question_history=db.recent_questions(limit=6))
     except OrchestrationError as e:
         db.save_session(sid, state)  # answers preserved
         raise SimulationError(
@@ -113,7 +121,8 @@ def retry(sid: str) -> dict:
     db.save_session(sid, state)
     return {"ok": True, "stage": state["stage"], "next_event": current_event(state),
             "progress": {"answered": len(state["responses"]),
-                         "total": total_events(state)}}
+                         "total": total_events(state)},
+            "state": state}
 
 
 VALID_PRIORITIES = {"high", "medium", "low"}
