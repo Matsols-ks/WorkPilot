@@ -271,13 +271,40 @@ const draftPlan = (): Plan => ({
   risk_note: "",
 });
 
+const draftPlanFor = (session: Session): Plan => {
+  if (session.mode === "ai" && session.blueprint) {
+    return {
+      launch_date: "2026-12-23",
+      tasks: [
+        {
+          title: session.blueprint.final_deliverable.slice(0, 80) || "Resolve critical action item",
+          owner: session.blueprint.teammate || "Me",
+          deadline: "2026-12-20",
+          priority: "high",
+          depends_on: [],
+        },
+        {
+          title: `Align stakeholders (${session.blueprint.manager} & ${session.blueprint.client})`,
+          owner: "Me",
+          deadline: "2026-12-21",
+          priority: "medium",
+          depends_on: [],
+        },
+      ],
+      stakeholder_communication: true,
+      risk_note: "",
+    };
+  }
+  return draftPlan();
+};
+
 export function PlanForm({ session, onSubmitted, onEvaluate, report }: {
   session: Session;
   onSubmitted: (session: Session, lux: LuxorResult) => void;
   onEvaluate: () => void;
   report: Report | null;
 }) {
-  const [plan, setPlan] = useState<Plan>(session.plan ?? draftPlan());
+  const [plan, setPlan] = useState<Plan>(session.plan ?? draftPlanFor(session));
   const [busy, setBusy] = useState<"submit" | "eval" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const lux = session.luxor_result;
@@ -302,11 +329,14 @@ export function PlanForm({ session, onSubmitted, onEvaluate, report }: {
 
   return (
     <div className="card">
-      <h2>Launch Recovery Plan</h2>
-      <p className="meta">Structured plan — the sandbox will check owners, deadlines,
-         priorities, dependencies and schedule consistency.</p>
+      <h2>{session.mode === "ai" ? "Action & Recovery Plan" : "Launch Recovery Plan"}</h2>
+      <p className="meta">
+        {session.mode === "ai" && session.blueprint
+          ? `Deliverable: ${session.blueprint.final_deliverable} — validated in the sandbox.`
+          : "Structured plan — the sandbox will check owners, deadlines, priorities, dependencies and schedule consistency."}
+      </p>
 
-      <label>Launch date</label>
+      <label>{session.mode === "ai" ? "Target completion / launch date" : "Launch date"}</label>
       <input type="date" value={plan.launch_date}
         onChange={e => setPlan({ ...plan, launch_date: e.target.value })} />
 

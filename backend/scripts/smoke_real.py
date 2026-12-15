@@ -35,7 +35,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app import db
 from app.agents import smoke
+from app.llm import provider as llm_provider
 
+llm_provider.load_dotenv()
 db.init_db()
 
 if not os.environ.get("LLM_API_KEY"):

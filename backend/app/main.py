@@ -26,32 +26,7 @@ from .simulation import engine
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DIST = os.path.join(ROOT, "frontend", "dist")
 
-
-def _load_dotenv(path: str):
-    """Load local .env file if present without overwriting existing env vars.
-    Skipped under pytest so offline tests never pick up live credentials."""
-    if "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST"):
-        return
-    if not os.path.isfile(path):
-        return
-    try:
-        with open(path, encoding="utf-8") as fh:
-            for raw in fh:
-                line = raw.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                k, v = line.split("=", 1)
-                k = k.strip()
-                v = v.strip()
-                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-                    v = v[1:-1]
-                if k and v:
-                    os.environ.setdefault(k, v)
-    except OSError:
-        pass
-
-
-_load_dotenv(os.path.join(ROOT, ".env"))
+llm_provider.load_dotenv(os.path.join(ROOT, ".env"))
 
 app = FastAPI(title="WorkPilot API", version="0.2.0")
 app.add_middleware(

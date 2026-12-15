@@ -16,9 +16,36 @@ Phase 4: this provider is now genuinely wired into the simulation workflow
 import json
 import os
 import re
+import sys
 import time
 
 from .schemas import AgentCallTrace
+
+
+def load_dotenv(path: str | None = None):
+    """Load local .env file if present without overwriting existing env vars.
+    Skipped under pytest so offline tests never pick up live credentials."""
+    if "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    if path is None:
+        path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env"))
+    if not os.path.isfile(path):
+        return
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                    v = v[1:-1]
+                if k and v:
+                    os.environ.setdefault(k, v)
+    except OSError:
+        pass
 
 
 class LLMNotConfigured(RuntimeError):
@@ -32,18 +59,63 @@ class LLMError(RuntimeError):
 class LLMProvider:
     """OpenAI-compatible provider. Raises LLMNotConfigured when the key is missing."""
 
-    def __init__(self, api_key: str, base_url: str, model: str, timeout: int = 60):
+    def __init__(self, api_key: str, base_url: str, model: str, timeout: int = 60,
+                 reasoning_effort: str | None = None):
         if not api_key:
             raise LLMNotConfigured("LLM_API_KEY is not set on the server.")
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
+        if reasoning_effort is not None:
+            self.reasoning_effort = reasoning_effort.strip()
+        else:
+            env_re = os.environ.get("LLM_REASONING_EFFORT", "").strip()
+            self.reasoning_effort = env_re or ("low" if "gpt-oss" in model.lower() else "")
+
+    def _scrub(self, text: str) -> str:
+        return text.replace(self.api_key, "[REDACTED]") if self.api_key else text
+
+    def _post_chat(self, payload: dict) -> str:
+        import httpx
+        req_payload = dict(payload)
+        rl_retries = 0
+        try:
+            with httpx.Client(timeout=self.timeout) as http:
+                while True:
+                    r = http.post(f"{self.base_url}/chat/completions",
+                                  headers={"Authorization": f"Bearer {self.api_key}"},
+                                  json=req_payload)
+                    code = getattr(r, "status_code", 200)
+                    if code == 400:
+                        body_low = (getattr(r, "text", "") or "").lower()
+                        stripped = False
+                        if "response_format" in req_payload and (
+                            "response_format" in body_low or "json_validate_failed" in body_low
+                        ):
+                            req_payload.pop("response_format", None)
+                            stripped = True
+                        if "reasoning_effort" in req_payload and "reasoning_effort" in body_low:
+                            req_payload.pop("reasoning_effort", None)
+                            stripped = True
+                        if stripped:
+                            continue
+                    if code == 429 and rl_retries < 3:
+                        wait = _parse_rate_limit_wait(getattr(r, "headers", {}) or {})
+                        if wait is not None and 0 <= wait <= 62.0:
+                            rl_retries += 1
+                            time.sleep(wait + 0.5)
+                            continue
+                    r.raise_for_status()
+                    return r.json()["choices"][0]["message"]["content"]
+        except LLMError:
+            raise
+        except Exception as e:  # noqa: BLE001 — one honest error type for callers
+            raise LLMError(self._scrub(f"LLM call failed: {type(e).__name__}: {e}")) from e
 
     # ---------------------------------------------------------------- raw text
     def generate(self, system_prompt: str, messages: list, scenario_state: dict) -> str:
         """Generate a stakeholder reply (kept for the legacy Phase 2 interface)."""
-        import httpx
         payload = {
             "model": self.model,
             "messages": [{"role": "system", "content": system_prompt},
@@ -52,32 +124,15 @@ class LLMProvider:
                          + messages,
             "temperature": 0.7,
         }
-        try:
-            with httpx.Client(timeout=self.timeout) as http:
-                r = http.post(f"{self.base_url}/chat/completions",
-                              headers={"Authorization": f"Bearer {self.api_key}"},
-                              json=payload)
-                r.raise_for_status()
-                return r.json()["choices"][0]["message"]["content"]
-        except LLMError:
-            raise
-        except Exception as e:  # noqa: BLE001 — one honest error type for callers
-            raise LLMError(f"LLM call failed: {type(e).__name__}: {e}") from e
+        return self._post_chat(payload)
 
     # ------------------------------------------------------------ structured
     def _chat(self, messages: list, temperature: float) -> str:
-        import httpx
         payload = {"model": self.model, "messages": messages,
                    "temperature": temperature, "response_format": {"type": "json_object"}}
-        try:
-            with httpx.Client(timeout=self.timeout) as http:
-                r = http.post(f"{self.base_url}/chat/completions",
-                              headers={"Authorization": f"Bearer {self.api_key}"},
-                              json=payload)
-                r.raise_for_status()
-                return r.json()["choices"][0]["message"]["content"]
-        except Exception as e:  # noqa: BLE001
-            raise LLMError(f"LLM call failed: {type(e).__name__}: {e}") from e
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        return self._post_chat(payload)
 
     def generate_json(self, system_prompt: str, user_prompt: str,
                       schema, temperature: float = 0.7, max_retries: int = 2):
@@ -88,8 +143,16 @@ class LLMProvider:
         Returns (instance, trace: AgentCallTrace). Raises LLMError when retries
         are exhausted — callers must surface the failure honestly.
         """
-        messages = [{"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}]
+        schema_str = _compact_schema(schema)
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": (
+                f"{user_prompt}\n\n"
+                f"Required JSON schema (return ONE JSON object conforming strictly "
+                f"to all required fields, types, enums, and length/count limits):\n"
+                f"{schema_str}"
+            )},
+        ]
         retries = 0
         last_error = None
         raw = None
@@ -110,11 +173,11 @@ class LLMProvider:
                 if raw is None:
                     # transport-level error raised before any output existed:
                     # report it honestly instead of retrying blindly
-                    raise LLMError(f"LLM call failed: {type(e).__name__}: {e}") from e
+                    raise LLMError(self._scrub(f"LLM call failed: {type(e).__name__}: {e}")) from e
                 last_error = f"{type(e).__name__}: {e}"
                 messages.append({"role": "assistant", "content": raw[:2000]})
                 messages.append({"role": "user", "content":
-                                 f"That output was invalid ({last_error[:300]}). "
+                                 f"That output was invalid ({last_error[:1200]}). "
                                  f"Return ONLY a corrected JSON object that validates against "
                                  f"the schema. No prose, no markdown fences."})
         raise LLMError(f"model returned invalid JSON after {retries + 1} attempts: {last_error}")
@@ -126,6 +189,42 @@ class LLMProvider:
                                               temperature, max_retries)
         trace.agent = agent
         return instance, trace
+
+
+def _parse_rate_limit_wait(headers: dict) -> float | None:
+    """Return bounded seconds to wait on HTTP 429, or None if quota reset is long/unknown."""
+    low = {str(k).lower(): str(v).strip() for k, v in headers.items()}
+    if low.get("x-ratelimit-remaining-requests") == "0":
+        return None
+    ra = low.get("retry-after", "")
+    if ra:
+        try:
+            return float(ra)
+        except ValueError:
+            pass
+    reset_tok = low.get("x-ratelimit-reset-tokens", "")
+    m = re.fullmatch(r"(?:(\d+)m)?(\d+(?:\.\d+)?)(ms|s)", reset_tok, re.I)
+    if m:
+        mins = float(m.group(1) or 0)
+        val = float(m.group(2))
+        secs = val / 1000.0 if m.group(3).lower() == "ms" else val
+        return mins * 60.0 + secs
+    return 8.0 if not reset_tok else None
+
+
+def _compact_schema(schema) -> str:
+    """Return a compact JSON schema string without redundant JSON-Schema title metadata."""
+    def _clean(node, in_props: bool = False):
+        if isinstance(node, dict):
+            return {
+                k: _clean(v, in_props=(k == "properties"))
+                for k, v in node.items()
+                if in_props or k != "title"
+            }
+        if isinstance(node, list):
+            return [_clean(x) for x in node]
+        return node
+    return json.dumps(_clean(schema.model_json_schema()), separators=(",", ":"))
 
 
 def _extract_json(raw: str):
@@ -158,7 +257,23 @@ def get_provider():
 
 def evaluator_model() -> str:
     """Model used by the Evaluator Agent (defaults to LLM_MODEL)."""
-    return os.environ.get("EVALUATOR_MODEL") or os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    return os.environ.get("EVALUATOR_MODEL", "").strip() or os.environ.get("LLM_MODEL", "gpt-4o-mini")
+
+
+def get_evaluator_provider():
+    """Return provider configured with EVALUATOR_MODEL when set, else get_provider()."""
+    p = get_provider()
+    if p is None:
+        return None
+    ev = os.environ.get("EVALUATOR_MODEL", "").strip()
+    if not ev or ev == getattr(p, "model", None):
+        return p
+    return LLMProvider(
+        api_key=p.api_key,
+        base_url=p.base_url,
+        model=ev,
+        timeout=p.timeout,
+    )
 
 
 def llm_status() -> dict:

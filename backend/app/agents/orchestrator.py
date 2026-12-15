@@ -245,7 +245,7 @@ def total_turns(state: dict) -> int:
 
 def evaluate(state: dict, sid: str) -> dict:
     """Run the Evaluator Agent and harden its output into the final report."""
-    provider = llm_provider.get_provider()
+    provider = llm_provider.get_evaluator_provider()
     if provider is None:
         raise OrchestrationError(
             "AI evaluation requires a working LLM (no LLM_API_KEY configured).")

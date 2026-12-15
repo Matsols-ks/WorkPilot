@@ -19,6 +19,7 @@ def _fail(name, e):
 
 
 def run(provider=None) -> dict:
+    ev_provider = provider or llm_provider.get_evaluator_provider()
     provider = provider or llm_provider.get_provider()
     results = {"configured": provider is not None,
                "model": provider.model if provider else None, "agents": []}
@@ -52,7 +53,7 @@ def run(provider=None) -> dict:
     # 5. Evaluator agent on the empty smoke scenario.
     t0 = time.monotonic()
     try:
-        EvaluatorAgent(provider).evaluate(blueprint, [], None)
+        EvaluatorAgent(ev_provider).evaluate(blueprint, [], None)
         results["agents"].append(_ok("evaluator_agent", t0))
     except Exception as e:  # noqa: BLE001
         results["agents"].append(_fail("evaluator_agent", e))

@@ -209,13 +209,13 @@ export default function App() {
                       mode={session.mode} context={session.blueprint} />
           )}
           {phase === "events" && session && (
-            <Conversation session={session} currentEvent={currentEvent}
+            <Conversation key={session.id} session={session} currentEvent={currentEvent}
                           onReplied={(s, next) => { setSession(s); setCurrentEvent(next); }}
                           onRetry={retry} onBusy={setGenerating}
                           onFinish={() => setPhase("plan")} agents={agents} />
           )}
           {phase === "plan" && session && (
-            <PlanForm session={session}
+            <PlanForm key={session.id} session={session}
                       onSubmitted={(s) => setSession(s)}
                       onEvaluate={evaluate}
                       report={session.report} />
