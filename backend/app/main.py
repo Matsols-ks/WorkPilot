@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, luxor
+from . import db, luxor, session_token
 from .agents import diagnostics, orchestrator
 from .evaluation import evaluator
 from .llm import provider as llm_provider
@@ -38,6 +38,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _restore_serverless_session(request, call_next):
+    path = request.url.path
+    if path.startswith("/api/sessions/"):
+        token = request.headers.get("x-workpilot-state")
+        if token:
+            parts = path.split("/")
+            sid = parts[3] if len(parts) > 3 else None
+            if sid:
+                restored = session_token.unseal_state(token, expected_sid=sid)
+                if restored:
+                    db.upsert_session(restored)
+    return await call_next(request)
 
 
 class RespondBody(BaseModel):
@@ -353,6 +368,7 @@ def _public(state: dict) -> dict:
         "total": engine.total_events(state),
         "plan": state.get("plan"), "luxor_result": state.get("luxor_result"),
         "report": state.get("report"),
+        "state_token": session_token.seal_state(state),
     }
 
 

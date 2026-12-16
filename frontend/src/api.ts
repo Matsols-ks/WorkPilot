@@ -4,10 +4,65 @@ import type {
   Session, SessionAgentsStatus, SessionListItem, StartOptions,
 } from "./types";
 
-async function req<T>(url: string, body?: unknown, method = "POST"): Promise<T> {
-  const res = await fetch(url, body !== undefined
-    ? { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-    : { method });
+const TOKEN_STORAGE_KEY = "workpilot_session_tokens_v1";
+const tokenCache = new Map<string, string>();
+
+function loadStoredTokens(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getSessionToken(sid?: string): string | undefined {
+  if (!sid) return undefined;
+  const cached = tokenCache.get(sid);
+  if (cached) return cached;
+  const stored = loadStoredTokens()[sid];
+  if (typeof stored === "string" && stored) {
+    tokenCache.set(sid, stored);
+    return stored;
+  }
+  return undefined;
+}
+
+function rememberSession(session?: Session | null): void {
+  if (!session?.id || !session.state_token) return;
+  tokenCache.set(session.id, session.state_token);
+  try {
+    const map = loadStoredTokens();
+    delete map[session.id];
+    map[session.id] = session.state_token;
+    const keys = Object.keys(map);
+    if (keys.length > 20) {
+      for (const oldKey of keys.slice(0, keys.length - 20)) {
+        delete map[oldKey];
+      }
+    }
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(map));
+  } catch { /* ignore storage quota/privacy errors */ }
+}
+
+function buildHeaders(sid?: string, hasBody = false): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (hasBody) headers["Content-Type"] = "application/json";
+  const tok = getSessionToken(sid);
+  if (tok && tok.length <= 28000) headers["X-WorkPilot-State"] = tok;
+  return headers;
+}
+
+async function req<T>(url: string, body?: unknown, method = "POST", sid?: string): Promise<T> {
+  const hasBody = body !== undefined;
+  const headers = buildHeaders(sid, hasBody);
+  const res = await fetch(url, {
+    method,
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(hasBody ? { body: JSON.stringify(body) } : {}),
+  });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
     try { msg = (await res.json()).detail || msg; } catch { /* keep default */ }
@@ -39,14 +94,21 @@ export interface LlmStatusInfo {
 }
 
 export const api = {
-  start: (options: StartOptions) => req<Session>("/api/sessions", options),
-  get: async (sid: string): Promise<Session> => {
-    const res = await fetch(`/api/sessions/${sid}`);
-    if (!res.ok) throw new Error((await res.json()).detail || "session not found");
-    return res.json();
+  start: async (options: StartOptions): Promise<Session> => {
+    const s = await req<Session>("/api/sessions", options);
+    rememberSession(s);
+    return s;
   },
-  respond: (sid: string, eventId: string, text: string) =>
-    req<RespondResult>(`/api/sessions/${sid}/respond`, { event_id: eventId, text }),
+  get: async (sid: string): Promise<Session> => {
+    const s = await req<Session>(`/api/sessions/${sid}`, undefined, "GET", sid);
+    rememberSession(s);
+    return s;
+  },
+  respond: async (sid: string, eventId: string, text: string): Promise<RespondResult> => {
+    const res = await req<RespondResult>(`/api/sessions/${sid}/respond`, { event_id: eventId, text }, "POST", sid);
+    rememberSession(res.session);
+    return res;
+  },
   respondStream: async (
     sid: string,
     eventId: string,
@@ -61,7 +123,7 @@ export const api = {
   ): Promise<void> => {
     const res = await fetch(`/api/sessions/${sid}/respond/stream`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildHeaders(sid, true),
       body: JSON.stringify({ event_id: eventId, text }),
     });
     if (!res.ok) {
@@ -71,7 +133,8 @@ export const api = {
       return;
     }
     if (!res.body) {
-      const fallback = await req<RespondResult>(`/api/sessions/${sid}/respond`, { event_id: eventId, text });
+      const fallback = await req<RespondResult>(`/api/sessions/${sid}/respond`, { event_id: eventId, text }, "POST", sid);
+      rememberSession(fallback.session);
       handlers.onDone(fallback);
       return;
     }
@@ -97,8 +160,17 @@ export const api = {
           if (evName === "start") handlers.onStart?.(payload as StreamStartMeta);
           else if (evName === "delta") handlers.onDelta?.(String(payload.text || ""));
           else if (evName === "reset") handlers.onReset?.();
-          else if (evName === "done") { finished = true; handlers.onDone(payload as RespondResult); }
-          else if (evName === "error") { finished = true; handlers.onError(String(payload.detail || "Generation failed"), payload.session); }
+          else if (evName === "done") {
+            finished = true;
+            const doneRes = payload as RespondResult;
+            rememberSession(doneRes.session);
+            handlers.onDone(doneRes);
+          }
+          else if (evName === "error") {
+            finished = true;
+            rememberSession(payload.session as Session | undefined);
+            handlers.onError(String(payload.detail || "Generation failed"), payload.session);
+          }
         }
         sep = buf.indexOf("\n\n");
       }
@@ -106,21 +178,30 @@ export const api = {
     }
     if (!finished) handlers.onError("Stream ended unexpectedly before completion.");
   },
-  submitPlan: (sid: string, plan: unknown) =>
-    req<{ session: Session; luxor_result: LuxorResult }>(`/api/sessions/${sid}/plan`, plan),
-  evaluate: (sid: string) =>
-    req<{ session: Session; report: Report }>(`/api/sessions/${sid}/evaluate`),
+  submitPlan: async (sid: string, plan: unknown): Promise<{ session: Session; luxor_result: LuxorResult }> => {
+    const res = await req<{ session: Session; luxor_result: LuxorResult }>(`/api/sessions/${sid}/plan`, plan, "POST", sid);
+    rememberSession(res.session);
+    return res;
+  },
+  evaluate: async (sid: string): Promise<{ session: Session; report: Report }> => {
+    const res = await req<{ session: Session; report: Report }>(`/api/sessions/${sid}/evaluate`, undefined, "POST", sid);
+    rememberSession(res.session);
+    return res;
+  },
   llmStatus: () => req<LlmStatusInfo>("/api/llm-status", undefined, "GET"),
   agentsStatus: () => req<AgentsStatus>("/api/agents/status", undefined, "GET"),
   agentTraces: (sid: string) =>
-    req<{ sid: string; traces: AgentTrace[] }>(`/api/sessions/${sid}/agent-traces`, undefined, "GET"),
+    req<{ sid: string; traces: AgentTrace[] }>(`/api/sessions/${sid}/agent-traces`, undefined, "GET", sid),
   smokeTest: () => req<{ configured: boolean; model: string | null; note?: string; agents: { agent: string; ok: boolean; latency_ms: number | null; detail: string }[] }>(
     "/api/agents/smoke-test", undefined, "POST"),
   history: () => req<{ sessions: HistoryEntry[] }>("/api/history", undefined, "GET"),
   sessionsList: () => req<{ sessions: SessionListItem[] }>("/api/sessions", undefined, "GET"),
   sessionAgentsStatus: (sid: string) =>
-    req<SessionAgentsStatus>(`/api/sessions/${sid}/agents-status`, undefined, "GET"),
-  retry: (sid: string) =>
-    req<{ ok: boolean; stage: string; next_event: Event | null; progress: { answered: number; total: number }; session: Session }>(
-      `/api/sessions/${sid}/retry`, undefined, "POST"),
+    req<SessionAgentsStatus>(`/api/sessions/${sid}/agents-status`, undefined, "GET", sid),
+  retry: async (sid: string) => {
+    const res = await req<{ ok: boolean; stage: string; next_event: Event | null; progress: { answered: number; total: number }; session: Session }>(
+      `/api/sessions/${sid}/retry`, undefined, "POST", sid);
+    rememberSession(res.session);
+    return res;
+  },
 };

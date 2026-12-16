@@ -138,3 +138,108 @@ print("VERCEL_COMPAT_OK")
     proc = subprocess.run([sys.executable, str(script)], cwd=str(bundle), env=env, capture_output=True, text=True)
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
     assert "VERCEL_COMPAT_OK" in proc.stdout
+
+
+def test_cross_instance_session_recovery_via_signed_header(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from app import main as app_main
+
+    # Start in container A DB
+    db_a = str(tmp_path / "container_a.db")
+    monkeypatch.setattr(appdb, "DB_PATH", db_a)
+    appdb.init_db()
+    c = TestClient(app_main.app)
+
+    start = c.post("/api/sessions", json={"mode": "demo"}).json()
+    sid = start["id"]
+    token = start["state_token"]
+    assert token and len(token) < 8192
+
+    # Switch to brand-new container B DB (session does not exist there)
+    db_b = str(tmp_path / "container_b.db")
+    monkeypatch.setattr(appdb, "DB_PATH", db_b)
+    appdb.init_db()
+    assert c.get(f"/api/sessions/{sid}").status_code == 404
+
+    # Sending X-WorkPilot-State seamlessly restores sid on container B and continues
+    ev = start["events"][0]
+    r_resp = c.post(
+        f"/api/sessions/{sid}/respond",
+        json={"event_id": ev["id"], "text": "I own this recovery timeline and blocker fix."},
+        headers={"X-WorkPilot-State": token},
+    )
+    assert r_resp.status_code == 200
+    body = r_resp.json()
+    assert body["progress"]["answered"] == 1
+    newer_token = body["session"]["state_token"]
+
+    # Switch again to container C for remaining steps including GET, plan, evaluate
+    db_c = str(tmp_path / "container_c.db")
+    monkeypatch.setattr(appdb, "DB_PATH", db_c)
+    appdb.init_db()
+
+    r_get = c.get(f"/api/sessions/{sid}", headers={"X-WorkPilot-State": newer_token})
+    assert r_get.status_code == 200
+    assert r_get.json()["answered"] == 1
+
+    # Stale earlier token must NOT overwrite newer answered=1 state on container C
+    r_stale = c.get(f"/api/sessions/{sid}", headers={"X-WorkPilot-State": token})
+    assert r_stale.status_code == 200
+    assert r_stale.json()["answered"] == 1
+
+    cur_tok = newer_token
+    nxt = body["next_event"]
+    while nxt is not None:
+        r_next = c.post(
+            f"/api/sessions/{sid}/respond",
+            json={"event_id": nxt["id"], "text": "I own the timeline and prioritize the blocker."},
+            headers={"X-WorkPilot-State": cur_tok},
+        )
+        assert r_next.status_code == 200
+        nxt = r_next.json()["next_event"]
+        cur_tok = r_next.json()["session"]["state_token"]
+
+    # Switch to container D for plan + evaluate
+    db_d = str(tmp_path / "container_d.db")
+    monkeypatch.setattr(appdb, "DB_PATH", db_d)
+    appdb.init_db()
+    plan = {
+        "launch_date": "2026-12-23",
+        "stakeholder_communication": True,
+        "risk_note": "Fallback to partial migration if needed.",
+        "tasks": [
+            {"title": "Fix blocker", "owner": "Dev", "deadline": "2026-12-18", "priority": "high", "depends_on": []},
+            {"title": "Run QA", "owner": "Dev", "deadline": "2026-12-20", "priority": "high", "depends_on": ["Fix blocker"]},
+            {"title": "Brief lead", "owner": "Me", "deadline": "2026-12-16", "priority": "medium", "depends_on": []},
+            {"title": "Launch", "owner": "Priya", "deadline": "2026-12-23", "priority": "high", "depends_on": ["Run QA"]},
+        ],
+    }
+    p_res = c.post(f"/api/sessions/{sid}/plan", json=plan, headers={"X-WorkPilot-State": cur_tok})
+    assert p_res.status_code == 200
+    cur_tok = p_res.json()["session"]["state_token"]
+
+    db_e = str(tmp_path / "container_e.db")
+    monkeypatch.setattr(appdb, "DB_PATH", db_e)
+    appdb.init_db()
+    e_res = c.post(f"/api/sessions/{sid}/evaluate", headers={"X-WorkPilot-State": cur_tok})
+    assert e_res.status_code == 200
+    assert e_res.json()["session"]["stage"] == "report"
+
+
+def test_tampered_session_token_is_rejected(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from app import main as app_main
+
+    monkeypatch.setattr(appdb, "DB_PATH", str(tmp_path / "a.db"))
+    appdb.init_db()
+    c = TestClient(app_main.app)
+    start = c.post("/api/sessions", json={"mode": "demo"}).json()
+    sid = start["id"]
+    token = start["state_token"]
+
+    monkeypatch.setattr(appdb, "DB_PATH", str(tmp_path / "b.db"))
+    appdb.init_db()
+
+    tampered = "A" + token[1:]
+    assert c.get(f"/api/sessions/{sid}", headers={"X-WorkPilot-State": tampered}).status_code == 404
+    assert c.get("/api/sessions/othersid999", headers={"X-WorkPilot-State": token}).status_code == 404

@@ -217,3 +217,48 @@ def list_sessions():
             "SELECT id, created_at, stage, mode, report FROM sessions "
             "ORDER BY created_at DESC").fetchall()
     return [dict(r) for r in rows]
+
+
+def upsert_session(state: dict):
+    """Insert or advance a verified session snapshot into SQLite (used on serverless)."""
+    from .session_token import progress_rank
+    sid = state.get("id")
+    if not sid:
+        return
+    with _lock, _connect() as conn:
+        row = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+        if row is None:
+            conn.execute(
+                "INSERT INTO sessions (id, created_at, stage, briefing, events, responses, "
+                "plan, luxor_result, report, mode, selections, blueprint, conv_plan, speed_mode) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (sid, state.get("created_at") or time.time(), state["stage"],
+                 json.dumps(state.get("briefing")),
+                 json.dumps(state.get("events", [])), json.dumps(state.get("responses", [])),
+                 json.dumps(state.get("plan")), json.dumps(state.get("luxor_result")),
+                 json.dumps(state.get("report")), state.get("mode", "demo"),
+                 json.dumps(state.get("selections")), json.dumps(state.get("blueprint")),
+                 json.dumps(state.get("conv_plan")), state.get("speed_mode", "full")),
+            )
+            return
+        keys = row.keys()
+        existing = {
+            "stage": row["stage"],
+            "events": json.loads(row["events"]) if row["events"] else [],
+            "responses": json.loads(row["responses"]) if row["responses"] else [],
+            "plan": json.loads(row["plan"]) if row["plan"] else None,
+            "luxor_result": json.loads(row["luxor_result"]) if row["luxor_result"] else None,
+            "report": json.loads(row["report"]) if row["report"] else None,
+        }
+        if progress_rank(state) > progress_rank(existing):
+            conn.execute(
+                "UPDATE sessions SET stage=?, briefing=?, events=?, responses=?, plan=?, "
+                "luxor_result=?, report=?, mode=?, selections=?, blueprint=?, conv_plan=?, speed_mode=? "
+                "WHERE id=?",
+                (state["stage"], json.dumps(state.get("briefing")),
+                 json.dumps(state.get("events", [])), json.dumps(state.get("responses", [])),
+                 json.dumps(state.get("plan")), json.dumps(state.get("luxor_result")),
+                 json.dumps(state.get("report")), state.get("mode", "demo"),
+                 json.dumps(state.get("selections")), json.dumps(state.get("blueprint")),
+                 json.dumps(state.get("conv_plan")), state.get("speed_mode", "full"), sid),
+            )

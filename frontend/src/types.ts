@@ -130,6 +130,7 @@ export interface Session {
   plan: Plan | null;
   luxor_result: LuxorResult | null;
   report: Report | null;
+  state_token?: string;
 }
 
 // ---------- Start selections ----------
