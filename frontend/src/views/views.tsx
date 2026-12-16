@@ -379,24 +379,37 @@ const draftPlan = (): Plan => ({
   risk_note: "",
 });
 
+const cleanDeliverableTitle = (raw: string, maxLen = 72): string => {
+  const s = (raw || "").trim().replace(/\s+/g, " ");
+  if (!s) return "Resolve critical action item";
+  if (s.length <= maxLen) return s.replace(/[.,;:\s]+$/, "");
+  const cut = s.slice(0, maxLen);
+  const lastSpace = cut.lastIndexOf(" ");
+  const wordCut = lastSpace > 24 ? cut.slice(0, lastSpace) : cut;
+  const cleaned = wordCut.replace(/(?:,|\band\b|\bor\b|\bwith\b|\bto\b|\bfor\b|[.,;:\s])+$/i, "").trim();
+  return cleaned || wordCut.trim();
+};
+
 const draftPlanFor = (session: Session): Plan => {
   if (session.mode === "ai" && session.blueprint) {
+    const alignTitle = `Align stakeholders (${session.blueprint.manager} & ${session.blueprint.client})`;
+    const deliverableTitle = cleanDeliverableTitle(session.blueprint.final_deliverable);
     return {
       launch_date: "2026-12-23",
       tasks: [
         {
-          title: session.blueprint.final_deliverable.slice(0, 80) || "Resolve critical action item",
-          owner: session.blueprint.teammate || "Me",
-          deadline: "2026-12-20",
+          title: alignTitle,
+          owner: "Me",
+          deadline: "2026-12-18",
           priority: "high",
           depends_on: [],
         },
         {
-          title: `Align stakeholders (${session.blueprint.manager} & ${session.blueprint.client})`,
-          owner: "Me",
+          title: deliverableTitle === alignTitle ? `${deliverableTitle} (final deliverable)` : deliverableTitle,
+          owner: session.blueprint.teammate || "Me",
           deadline: "2026-12-21",
-          priority: "medium",
-          depends_on: [],
+          priority: "high",
+          depends_on: [alignTitle],
         },
       ],
       stakeholder_communication: true,
@@ -404,6 +417,28 @@ const draftPlanFor = (session: Session): Plan => {
     };
   }
   return draftPlan();
+};
+
+const wouldCreateCycle = (tasks: PlanTask[], taskIdx: number, candidateDepTitle: string): boolean => {
+  const targetTitle = tasks[taskIdx]?.title;
+  if (!targetTitle || !candidateDepTitle) return false;
+  if (candidateDepTitle === targetTitle) return true;
+  const byTitle = new Map<string, string[]>();
+  for (const t of tasks) {
+    if (t.title) byTitle.set(t.title, t.depends_on || []);
+  }
+  const visited = new Set<string>();
+  const stack = [candidateDepTitle];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur === targetTitle) return true;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    for (const next of byTitle.get(cur) || []) {
+      if (!visited.has(next)) stack.push(next);
+    }
+  }
+  return false;
 };
 
 export function PlanForm({ session, onSubmitted, onEvaluate, report }: {
@@ -418,7 +453,15 @@ export function PlanForm({ session, onSubmitted, onEvaluate, report }: {
   const lux = session.luxor_result;
 
   const setTask = (i: number, patch: Partial<PlanTask>) => {
-    const tasks = plan.tasks.map((t, idx) => idx === i ? { ...t, ...patch } : t);
+    const oldTitle = plan.tasks[i]?.title;
+    const newTitle = patch.title;
+    const tasks = plan.tasks.map((t, idx) => {
+      if (idx === i) return { ...t, ...patch };
+      if (newTitle !== undefined && oldTitle && newTitle !== oldTitle && t.depends_on.includes(oldTitle)) {
+        return { ...t, depends_on: t.depends_on.map(d => d === oldTitle ? newTitle : d) };
+      }
+      return t;
+    });
     setPlan({ ...plan, tasks });
   };
 
@@ -474,17 +517,26 @@ export function PlanForm({ session, onSubmitted, onEvaluate, report }: {
           {plan.tasks.filter(o => o.title !== t.title).length === 0 && (
             <p className="meta">No other tasks to depend on yet.</p>
           )}
-          {plan.tasks.map((o, j) => o.title && j !== i && (
-            <label className="check" key={j}>
-              <input type="checkbox" checked={t.depends_on.includes(o.title)}
-                onChange={e => {
-                  const deps = e.target.checked
-                    ? [...t.depends_on, o.title]
-                    : t.depends_on.filter(d => d !== o.title);
-                  setTask(i, { depends_on: deps });
-                }} /> {o.title}
-            </label>
-          ))}
+          {plan.tasks.map((o, j) => {
+            if (!o.title || j === i) return null;
+            const checked = t.depends_on.includes(o.title);
+            const cycleBlocked = !checked && wouldCreateCycle(plan.tasks, i, o.title);
+            const dateConflict = checked && o.deadline && t.deadline && o.deadline >= t.deadline;
+            return (
+              <label className="check" key={j}>
+                <input type="checkbox" checked={checked} disabled={cycleBlocked}
+                  onChange={e => {
+                    const deps = e.target.checked
+                      ? [...t.depends_on, o.title]
+                      : t.depends_on.filter(d => d !== o.title);
+                    setTask(i, { depends_on: deps });
+                  }} />{" "}
+                {o.title}
+                {cycleBlocked && <span className="meta"> (blocked: circular dependency)</span>}
+                {dateConflict && <span className="bad-text"> (due {o.deadline} — must be before {t.deadline})</span>}
+              </label>
+            );
+          })}
         </fieldset>
       ))}
       <button className="btn ghost" onClick={() => setPlan({ ...plan, tasks: [...plan.tasks, emptyTask()] })}>
@@ -515,9 +567,16 @@ export function PlanForm({ session, onSubmitted, onEvaluate, report }: {
         <>
           <LuxorPanel lux={lux} />
           {!report && (
-            <button className="btn primary" onClick={evaluate} disabled={busy === "eval"}>
-              {busy === "eval" ? (session.mode === "ai" ? "Evaluator Agent assessing…" : "Evaluating…") : "Get my performance report"}
-            </button>
+            <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+              <button className={lux.validation.passed ? "btn ghost" : "btn primary"}
+                onClick={submit} disabled={busy !== null}>
+                {busy === "submit" ? "Validating in sandbox…" : "Re-run sandbox validation"}
+              </button>
+              <button className={lux.validation.passed ? "btn primary" : "btn ghost"}
+                onClick={evaluate} disabled={busy !== null}>
+                {busy === "eval" ? (session.mode === "ai" ? "Evaluator Agent assessing…" : "Evaluating…") : "Get my performance report"}
+              </button>
+            </div>
           )}
         </>
       )}
