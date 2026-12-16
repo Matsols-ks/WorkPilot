@@ -2,46 +2,98 @@
 import json
 import os
 import sqlite3
+import tempfile
 import threading
 import time
 import uuid
 
-DB_PATH = os.environ.get("WORKPILOT_DB", os.path.join(os.path.dirname(__file__), "..", "data", "workpilot.db"))
+_REPO_DB_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "workpilot.db")
+_TMP_DB_PATH = os.path.join(tempfile.gettempdir(), "workpilot.db")
+
+
+def resolve_db_path() -> str:
+    """Resolve SQLite path: honor WORKPILOT_DB, else use /tmp on serverless runtimes."""
+    env_path = os.environ.get("WORKPILOT_DB", "").strip()
+    if env_path:
+        return env_path
+    if any(os.environ.get(v) for v in ("VERCEL", "VERCEL_ENV", "AWS_LAMBDA_FUNCTION_NAME", "NOW_REGION")):
+        return _TMP_DB_PATH
+    return _REPO_DB_PATH
+
+
+DB_PATH = resolve_db_path()
 _lock = threading.Lock()
 
 
-def _connect():
-    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+def _should_fallback_to_tmp(target: str) -> bool:
+    return (
+        not os.environ.get("WORKPILOT_DB", "").strip()
+        and os.path.abspath(target) == os.path.abspath(_REPO_DB_PATH)
+    )
+
+
+def _open_sqlite(path: str) -> sqlite3.Connection:
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=10)
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def init_db():
-    with _lock, _connect() as conn:
+def _connect():
+    global DB_PATH
+    target = DB_PATH
+    try:
+        return _open_sqlite(target)
+    except (OSError, sqlite3.OperationalError):
+        if not _should_fallback_to_tmp(target):
+            raise
+        DB_PATH = _TMP_DB_PATH
+        return _open_sqlite(DB_PATH)
+
+
+def _apply_schema(conn: sqlite3.Connection):
+    try:
         conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS sessions (
-                id TEXT PRIMARY KEY,
-                created_at REAL NOT NULL,
-                stage TEXT NOT NULL,
-                briefing TEXT,
-                events TEXT,
-                responses TEXT,
-                plan TEXT,
-                luxor_result TEXT,
-                report TEXT
-            )
-            """
+    except sqlite3.OperationalError:
+        pass
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sessions (
+            id TEXT PRIMARY KEY,
+            created_at REAL NOT NULL,
+            stage TEXT NOT NULL,
+            briefing TEXT,
+            events TEXT,
+            responses TEXT,
+            plan TEXT,
+            luxor_result TEXT,
+            report TEXT
         )
-        # Phase 4/4.2 columns (nullable; demo sessions leave them NULL/default).
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
-        for col in ("mode", "selections", "blueprint", "conv_plan", "speed_mode"):
-            if col not in cols:
-                conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} TEXT")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(created_at DESC)")
+        """
+    )
+    # Phase 4/4.2 columns (nullable; demo sessions leave them NULL/default).
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
+    for col in ("mode", "selections", "blueprint", "conv_plan", "speed_mode"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(created_at DESC)")
+
+
+def init_db():
+    global DB_PATH
+    with _lock:
+        try:
+            with _connect() as conn:
+                _apply_schema(conn)
+        except (OSError, sqlite3.OperationalError):
+            if not _should_fallback_to_tmp(DB_PATH):
+                raise
+            DB_PATH = _TMP_DB_PATH
+            with _connect() as conn:
+                _apply_schema(conn)
     from .agents import diagnostics
     diagnostics.init()
 

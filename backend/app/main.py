@@ -33,7 +33,7 @@ llm_provider.load_dotenv(os.path.join(ROOT, ".env"))
 app = FastAPI(title="WorkPilot API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://[a-zA-Z0-9-]+\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -357,7 +357,9 @@ def _public(state: dict) -> dict:
 
 
 if os.path.isdir(DIST):
-    app.mount("/assets", StaticFiles(directory=os.path.join(DIST, "assets")), name="assets")
+    _assets_dir = os.path.join(DIST, "assets")
+    if os.path.isdir(_assets_dir):
+        app.mount("/assets", StaticFiles(directory=_assets_dir), name="assets")
 
     @app.middleware("http")
     async def _no_cache_frontend(request, call_next):
@@ -366,11 +368,13 @@ if os.path.isdir(DIST):
             response.headers["Cache-Control"] = "no-store, must-revalidate"
         return response
 
-    @app.get("/")
-    def index():
-        return FileResponse(
-            os.path.join(DIST, "index.html"),
-            headers={"Cache-Control": "no-store, must-revalidate"},
-        )
+    _index_html = os.path.join(DIST, "index.html")
+    if os.path.isfile(_index_html):
+        @app.get("/")
+        def index():
+            return FileResponse(
+                _index_html,
+                headers={"Cache-Control": "no-store, must-revalidate"},
+            )
 
 db.init_db()

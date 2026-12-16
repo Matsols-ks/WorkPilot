@@ -38,11 +38,9 @@ AGENTS = ["scenario_director", "manager_agent", "teammate_agent",
 
 
 def _conn():
-    # Reuse the app DB path (WORKPILOT_DB) so traces live with their sessions.
+    # Reuse db._connect() so WORKPILOT_DB / serverless /tmp fallback and timeouts stay consistent.
     from .. import db
-    conn = sqlite3.connect(db.DB_PATH, timeout=10)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return db._connect()
 
 
 def init():

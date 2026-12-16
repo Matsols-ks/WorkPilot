@@ -5,6 +5,12 @@
 venv
 backend/data
 backend/tests/test.db
+backup-pre-phase4
+backup-pre-phase4.1
+results
+screenshots41
 *.pyc
+*.zip
+landing-phase4.png
 preview_report.png
 report-fixed-full.png
