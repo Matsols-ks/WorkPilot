@@ -435,7 +435,7 @@ class LLMProvider:
                                  f"That output was invalid ({last_error[:1200]}). "
                                  f"Return ONLY a corrected JSON object that validates against "
                                  f"the schema. No prose, no markdown fences."})
-        raise LLMError(f"model returned invalid JSON after {retries + 1} attempts: {last_error}")
+        raise LLMError("The AI could not format its response correctly. Please retry the simulation.")
 
     def stream_json(self, system_prompt: str, user_prompt: str, schema,
                     temperature: float = 0.7, max_retries: int = 2,
@@ -476,7 +476,7 @@ class LLMProvider:
                                  f"That output was invalid ({last_error[:1200]}). "
                                  f"Return ONLY a corrected JSON object that validates against "
                                  f"the schema. No prose, no markdown fences."})
-        raise LLMError(f"model returned invalid JSON after {max_retries + 1} attempts: {last_error}")
+        raise LLMError("The AI could not format its response correctly. Please retry.")
 
     def generate_json_traced(self, agent: str, system_prompt: str, user_prompt: str,
                              schema, temperature: float = 0.7, max_retries: int = 2,

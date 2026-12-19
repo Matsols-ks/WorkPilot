@@ -3,6 +3,7 @@
 // All agent status and timeline steps are derived strictly from real backend
 // session state and traces — never fabricated.
 import React, { useMemo, useState } from "react";
+import { AGENT_GUIDE } from "./agentGuide";
 import type {
   AgentTrace, Event, ScenarioContext, Session, SessionAgentsStatus,
 } from "./types";
@@ -20,6 +21,7 @@ export function agentState(
   generating: boolean,
   currentSpeakerStakeholder: string | null,
   generatingAgent?: AgentKey | null,
+  responding = false,
 ): { state: AgentState; note: string } {
   if (!session) {
     return { state: "not in use", note: "Ready in lounge — start a simulation to begin." };
@@ -33,18 +35,16 @@ export function agentState(
     }
     return { state: "not in use", note: "Demo Mode uses fixed script & rule-based scoring (no LLM calls)." };
   }
+  if (generating && generatingAgent === key) {
+    return { state: responding ? "generating" : "thinking",
+      note: key === "evaluator_agent" ? "Reviewing your decisions…" :
+        responding ? "Sending a response…" : "Preparing a response…" };
+  }
   if (!status) {
     return { state: "not in use", note: "No AI session status loaded yet." };
   }
   const info = status.agents[key];
   if (!info) return { state: "not in use", note: "No calls recorded in this session." };
-  if (generating && generatingAgent) {
-    if (key === generatingAgent) {
-      return { state: "generating", note: key === "evaluator_agent" ? "Evaluating responses…" : "Generating a response…" };
-    }
-  } else if (generating && key !== "scenario_director") {
-    return { state: "generating", note: "Generating a response…" };
-  }
   if (info.status === "FAILED") {
     return { state: "failed", note: info.last_error || "Last call failed." };
   }
@@ -59,7 +59,7 @@ export function agentState(
         : (info.last_error || "Last call failed."),
     };
   }
-  return { state: "thinking", note: "No calls in this session yet." };
+  return { state: "not in use", note: "No calls in this session yet." };
 }
 
 // ------------------------------------------------------------------ sidebar
@@ -87,7 +87,7 @@ export function Sidebar({
         <span className="wo-lounge-ico" aria-hidden="true">L</span>
         <div>
           <strong>Lounge</strong>
-          <div className="wo-lounge-sub">5 agents · {activeCount} active in session</div>
+          <div className="wo-lounge-sub">5 agents · {activeCount} used in session</div>
         </div>
       </div>
 
@@ -105,7 +105,7 @@ export function Sidebar({
             ? info.status === "FAILED" ? "#EF4444"
               : info.calls > 0 ? "#10B981" : "#94A3B8"
             : "#94A3B8";
-          const isActive = (info && info.calls > 0 && info.status !== "FAILED") || selectedAgent === k;
+          const isActive = selectedAgent === k;
           return (
             <li key={k} className={isActive ? "active" : ""}>
               <button type="button" className="wo-room-btn" onClick={() => onSelectAgent?.(k)}>
@@ -120,7 +120,7 @@ export function Sidebar({
           );
         })}
       </ul>
-      <div className="wo-agents-count">{activeCount} agent{activeCount === 1 ? "" : "s"} active in this session</div>
+      <div className="wo-agents-count">{activeCount} agent{activeCount === 1 ? "" : "s"} used in this session</div>
 
       <div className="wo-section-label">CURRENT SIMULATIONS</div>
       <ul className="wo-simlist">
@@ -141,13 +141,14 @@ export function Sidebar({
 
 // ------------------------------------------------------------- office scene
 export function OfficeScene({
-  selected, onSelect, states, activeSpeakerKey, session,
+  selected, onSelect, states, activeSpeakerKey, session, displayOnly = false,
 }: {
   selected: AgentKey | null;
   onSelect: (k: AgentKey) => void;
   states: Record<AgentKey, { state: AgentState; note: string }>;
   activeSpeakerKey?: AgentKey | null;
   session?: Session | null;
+  displayOnly?: boolean;
 }) {
   const activeMeta = selected ? AGENT_META[selected] : AGENT_META.scenario_director;
   const activeKey = selected ?? "scenario_director";
@@ -157,7 +158,7 @@ export function OfficeScene({
         <div>
           <strong>{session?.blueprint ? session.blueprint.scenario_title : activeMeta.room}</strong>
           <div className="wo-office-sub">
-            5 agents · {session ? `${session.answered}/${session.total ?? 5} turns` : "Select any agent or start a simulation"}
+            5 agents · {session ? `${session.answered}/${session.total ?? 5} turns` : "Virtual workplace"}
           </div>
         </div>
         <div className="wo-live-pill">
@@ -171,11 +172,12 @@ export function OfficeScene({
         onSelect={onSelect}
         states={states}
         activeSpeakerKey={activeSpeakerKey ?? null}
+        displayOnly={displayOnly}
       />
 
-      <div className="wo-office-caption">
+      {!displayOnly && <div className="wo-office-caption">
         <strong>{AGENT_META[activeKey].label}</strong> — {states[activeKey]?.state} · {states[activeKey]?.note}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -201,6 +203,10 @@ export function Inspector({
   const meta = AGENT_META[sel];
   const info = status?.agents[sel];
   const st = states[sel]?.state ?? "not in use";
+  const guide = AGENT_GUIDE[sel];
+  const latestEvent = [...events].reverse().find(e => e.agent === sel);
+  const latestCall = [...traces].reverse().find(t => t.agent === sel);
+  const stateLabel = st === "not in use" ? "Idle" : st === "generating" ? "Responding" : st === "thinking" ? "Preparing" : st === "waiting for the candidate" ? "Active" : st === "failed" ? "Error" : "Completed";
   const responsesByEvent = useMemo(() => {
     const map: Record<string, string> = {};
     for (const r of session?.responses ?? []) map[r.event_id] = r.text;
@@ -273,10 +279,13 @@ export function Inspector({
                 <p className="wo-agent-role">{meta.role}</p>
               </div>
               <span className="wo-status-pill" style={{ borderColor: STATE_COLOR[st], color: STATE_COLOR[st] }}>
-                {st === "not in use" ? "READY" : st.toUpperCase()}
+                {stateLabel}
               </span>
             </div>
             <p className="wo-note">{states[sel]?.note}</p>
+            <div className="agent-contribution"><strong>Contribution</strong><p>{guide.contribution}</p><small>Participates: {guide.when}</small>
+              <p><strong>Latest activity</strong><br />{latestEvent ? `${latestEvent.speaker} · ${latestEvent.prompt}` : latestCall ? `${latestCall.status === "ok" ? "Call completed" : "Call failed"} · ${latestCall.latency_ms} ms` : "No activity recorded in this session."}</p>
+            </div>
             {info ? (
               <table className="wo-kv"><tbody>
                 <tr><td>Status</td><td>{info.status}</td></tr>
@@ -288,7 +297,7 @@ export function Inspector({
                 {info.last_error && <tr><td>Error</td><td className="wo-err">{info.last_error}</td></tr>}
               </tbody></table>
             ) : <p className="wo-note subtle">No live AI calls in this session — Demo Mode or not started.</p>}
-            {st === "failed" && session && (
+            {st === "failed" && session?.mode === "ai" && session.answered === session.events.length && session.answered < (session.total ?? 0) && (
               <button className="wo-retry" onClick={onRetry} disabled={generating}>
                 Retry agent generation (answers are kept)
               </button>
@@ -404,10 +413,11 @@ export function useAgentStates(
   generating: boolean,
   currentSpeakerStakeholder: string | null,
   generatingAgent?: AgentKey | null,
+  responding = false,
 ): Record<AgentKey, { state: AgentState; note: string }> {
   return useMemo(() => {
     const out = {} as Record<AgentKey, { state: AgentState; note: string }>;
-    for (const k of AGENT_KEYS) out[k] = agentState(k, session, status, generating, currentSpeakerStakeholder, generatingAgent);
+    for (const k of AGENT_KEYS) out[k] = agentState(k, session, status, generating, currentSpeakerStakeholder, generatingAgent, responding);
     return out;
-  }, [session, status, generating, currentSpeakerStakeholder, generatingAgent]);
+  }, [session, status, generating, currentSpeakerStakeholder, generatingAgent, responding]);
 }

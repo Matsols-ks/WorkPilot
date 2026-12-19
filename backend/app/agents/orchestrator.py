@@ -17,6 +17,7 @@ from .. import db
 from ..llm import provider as llm_provider
 from ..llm.provider import LLMError
 from ..simulation import uniqueness
+from ..simulation.timeline import CheckedStream, has_time_claim, repair_scenario, timeline_summary, validate_scenario
 from .base import AgentError
 from .evaluator_agent import EvaluatorAgent
 from .scenario_director import ScenarioDirector
@@ -78,7 +79,7 @@ def _repair_plan(director, blueprint, conv_plan, sid, speed_mode: str = "full"):
     return None
 
 
-def start_session(selections: dict, speed_mode: str = "full") -> dict:
+def start_session(selections: dict, speed_mode: str = "full", on_progress=None) -> dict:
     """Generate a fresh, unique scenario and the opening event."""
     speed_mode = "fast" if speed_mode == "fast" else "full"
     provider = llm_provider.get_scenario_provider(speed_mode)
@@ -104,13 +105,27 @@ def start_session(selections: dict, speed_mode: str = "full") -> dict:
     try:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
+                if on_progress:
+                    on_progress("scenario", "Preparing your workplace scenario", "The Scenario Director is creating the incident and its context.")
                 blueprint, conv_plan = director.generate(
-                    selections, recent_problems, sid=sid, speed_mode=speed_mode)
+                    selections, recent_problems, sid=sid, speed_mode=speed_mode, repair_hint=last_error,
+                    on_progress=on_progress)
+                if on_progress:
+                    on_progress("validate", "Checking scenario consistency", "Validating the timeline and conversation plan.")
                 conv_plan = _repair_plan(director, blueprint, conv_plan, sid, speed_mode=speed_mode)
             except (AgentError, LLMError) as e:
                 raise OrchestrationError(str(e)) from e
+            except ValueError as e:
+                last_error = str(e)
+                continue
             if conv_plan is None:
                 last_error = "conversation plan failed validation"
+                continue
+            blueprint = repair_scenario(blueprint)
+            try:
+                validate_scenario(blueprint, conv_plan)
+            except ValueError as e:
+                last_error = str(e)
                 continue
             fp = uniqueness.fingerprint(blueprint, conv_plan)
             if uniqueness.duplicates_among(fp, recent_fps):
@@ -119,6 +134,8 @@ def start_session(selections: dict, speed_mode: str = "full") -> dict:
             state = _new_state(selections, blueprint, conv_plan, speed_mode=speed_mode)
             state["id"] = sid
             try:
+                if on_progress:
+                    on_progress("opening", "Preparing the first conversation", "The manager is preparing your opening message.")
                 state = _generate_next_event(state, provider=st_provider, question_history=recent_qs)
             except (AgentError, LLMError) as e:
                 raise OrchestrationError(str(e)) from e
@@ -135,12 +152,15 @@ def start_session(selections: dict, speed_mode: str = "full") -> dict:
 
 
 def _new_state(selections, blueprint, conv_plan, speed_mode: str = "full") -> dict:
+    timeline = validate_scenario(blueprint, conv_plan)
+    bp = blueprint.model_dump()
+    bp["key_deadline"] = timeline["recovery_deadline"] + f" ({timeline['timezone']})"
     return {
         "mode": "ai",
         "speed_mode": speed_mode,
         "stage": "events",
         "selections": selections,
-        "blueprint": blueprint.model_dump(),
+        "blueprint": bp,
         "conv_plan": conv_plan.model_dump(),
         "briefing": {
             "role": blueprint.job_role,
@@ -148,7 +168,7 @@ def _new_state(selections, blueprint, conv_plan, speed_mode: str = "full") -> di
             "manager": f"{blueprint.manager_persona.name}, {blueprint.manager_persona.role}",
             "company": f"{blueprint.company} ({blueprint.industry})",
             "product": blueprint.final_deliverable,
-            "text": blueprint.briefing_text,
+            "text": blueprint.briefing_text + "\n\n" + timeline_summary(timeline),
         },
         "events": [],
         "responses": [],
@@ -216,7 +236,7 @@ def _generate_next_event(state: dict, provider=None, question_history=None,
     except (AgentError, LLMError) as e:
         raise OrchestrationError(str(e)) from e
     state["events"].append({
-        "id": f"e{n}", "speaker": f"{ev.speaker} ({turn.stakeholder.capitalize()})",
+        "id": f"e{n}", "agent": f"{turn.stakeholder}_agent", "speaker": f"{getattr(blueprint, turn.stakeholder + '_persona').name} ({turn.stakeholder.capitalize()})",
         "channel": ev.channel, "text": ev.message, "prompt": ev.prompt,
         "assesses": turn.assesses, "reacts_to": ev.reacts_to,
         "regens": regens,
@@ -233,13 +253,30 @@ def _generate_unique_message(agent, blueprint, turn, transcript, asked,
     while True:
         attempts += 1
         use_stream = on_delta if attempts == 1 else None
+        checked = CheckedStream(use_stream) if use_stream and blueprint.timeline else None
+        def reset_stream():
+            if checked:
+                checked.pending = ""
+                checked.blocked = False
+            if on_reset:
+                on_reset()
         ev = agent.next_message(blueprint, turn, transcript, asked,
                                 last_reply, sid=sid, avoid_hint=hint,
                                 question_history=history, speed_mode=speed_mode,
-                                on_delta=use_stream, on_reset=on_reset)
+                                on_delta=checked.feed if checked else use_stream,
+                                on_reset=reset_stream if use_stream else on_reset)
+        if blueprint.timeline and any(has_time_claim(s) for s in (ev.message, ev.prompt, ev.reacts_to)):
+            if use_stream and on_reset:
+                on_reset()
+            if attempts > QUESTION_REGENS:
+                raise AgentError("Stakeholder repeatedly introduced an unverified time; please retry.")
+            hint = "Do not state dates or durations. Refer to the authoritative timeline without restating it."
+            continue
         dup_in_session = uniqueness.is_duplicate_question(ev.message, asked)
         dup_in_history = uniqueness.is_duplicate_question(ev.message, history)
         if not (dup_in_session or dup_in_history):
+            if checked:
+                checked.finish()
             return ev, attempts - 1
         if attempts > QUESTION_REGENS:
             return ev, attempts - 1

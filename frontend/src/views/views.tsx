@@ -4,14 +4,20 @@ import type {
   Report, ScenarioContext, Session, SpeedMode, StartOptions,
 } from "../types";
 import { DIFFICULTIES, INDUSTRIES, ROLES, SCENARIO_TYPES, isAiReport } from "../types";
-import { api, type LlmStatusInfo, type StreamStartMeta } from "../api";
+import { api, type LlmStatusInfo, type StreamStartMeta, type StartProgress } from "../api";
+import { AGENT_GUIDE, AGENT_ORDER } from "../agentGuide";
 
 // ---------- Landing (selectors + AI vs Demo) ----------
-export function Landing({ onStart, loading, error, onHistory }: {
+export function Landing({ onStart, loading, error, onHistory, onDemo, onSimulation, onBack, setupOnly = false, progress }: {
   onStart: (options: StartOptions) => void;
   loading: boolean;
   error: string | null;
   onHistory: () => void;
+  onDemo: () => void;
+  onSimulation: () => void;
+  onBack?: () => void;
+  setupOnly?: boolean;
+  progress: StartProgress | null;
 }) {
   const [startKind, setStartKind] = useState<"demo" | "ai" | null>(null);
   const [speedMode, setSpeedMode] = useState<SpeedMode>("fast");
@@ -26,6 +32,10 @@ export function Landing({ onStart, loading, error, onHistory }: {
   }, []);
 
   const activeModels = llm?.models ? llm.models[speedMode] : null;
+  const launch = () => {
+    setStartKind("ai");
+    onStart({ mode: "ai", speed_mode: speedMode, role, industry, difficulty, scenario_type: stype });
+  };
   const difficultyNotes: Record<string, string> = {
     beginner: "Guided challenge with clear objectives and space to ask questions.",
     intermediate: "A realistic workday with competing priorities and stakeholder needs.",
@@ -43,16 +53,34 @@ export function Landing({ onStart, loading, error, onHistory }: {
   };
 
   return (
-    <div className="card center landing-card">
+    <div className={setupOnly ? "card simulation-setup" : "card center landing-card"}>
+      {!setupOnly && <>
       <div className="landing-hero">
-        <span className="eyebrow"><i className="status-spark" /> AI WORKPLACE SIMULATOR · V1</span>
-        <h1 className="logo">Build confidence<br /><span>before the room.</span></h1>
-        <p className="tagline">Practice the conversations, decisions, and trade-offs that shape real work.</p>
-        <div className="landing-proof"><span>01 <b>Meet the challenge</b></span><span>02 <b>Work with stakeholders</b></span><span>03 <b>Review your performance</b></span></div>
+        <span className="eyebrow"><i className="status-spark" /> WORKPILOT V3 · WORKPLACE SIMULATOR</span>
+        <h1 className="logo">Practice real decisions<br /><span>before they count.</span></h1>
+        <p className="tagline">WorkPilot places you in a realistic workplace challenge. Respond to AI stakeholders, adapt as the situation changes, and review your decisions.</p>
+        <div className="hero-actions">
+          <button className="btn primary" disabled={loading} onClick={onSimulation}>Open simulation</button>
+          <button className="btn hero-secondary" disabled={loading} onClick={onDemo}>Try interactive demo</button>
+        </div>
+        <p className="hero-note">Fast Mode uses five concise turns. Full Mode adds more detail and can include extra turns.</p>
+        {loading && startKind === "ai" && <GenerationProgress progress={progress} />}
+        {error && <div className="alert error" role="alert">{error}</div>}
+        {llm && !llm.connected && <p className="hero-note">Live AI is unavailable. Explore the interactive demo or open settings for connection details.</p>}
+        <div className="landing-proof"><span>01 <b>Understand the challenge</b></span><span>02 <b>Decide with stakeholders</b></span><span>03 <b>Review your skills</b></span></div>
       </div>
 
+      <details className="landing-guide"><summary>Meet the five agents <span>Roles and contributions</span></summary>
+        <div className="guide-list">{AGENT_ORDER.map(k => <div key={k}><strong>{AGENT_GUIDE[k].name}</strong><small>{AGENT_GUIDE[k].role} · {AGENT_GUIDE[k].when}</small><p>{AGENT_GUIDE[k].contribution}</p></div>)}</div>
+      </details>
+      </>}
+      {setupOnly && <>
+      <div className="setup-intro"><span className="eyebrow">WORKPLACE SIMULATION</span><h1>Prepare your simulation</h1>
+        <p>Choose your workplace challenge and start when you are ready.</p>
+      </div>
+      <div className="simulation-settings">
       <div className="panel setup-panel">
-        <div className="setup-heading"><div><span className="eyebrow">YOUR NEXT CHALLENGE</span><h2>Prepare your simulation</h2></div><span className="live-tag">LIVE AI</span></div>
+        <div className="setup-heading"><div><span className="eyebrow">YOUR NEXT CHALLENGE</span><h2>Simulation settings</h2></div><span className="live-tag">LIVE AI</span></div>
         {llm && (
           <p className="meta">
             {llm.connected
@@ -115,29 +143,38 @@ export function Landing({ onStart, loading, error, onHistory }: {
             ? "Fast Mode optimizes prompts, token budgets, and streaming for immediate stakeholder replies."
             : "Full Mode generates extended scenarios (5–7 turns), richer stakeholder replies, and higher-reasoning evaluation."}
         </div>
-        <button className="btn primary start-button" disabled={loading || (llm ? !llm.connected : false)}
-          onClick={() => { setStartKind("ai"); onStart({ mode: "ai", speed_mode: speedMode, role, industry, difficulty, scenario_type: stype }); }}>
-          {loading && startKind === "ai" ? `Directing ${speedMode === "fast" ? "fast" : "full"} scenario…` : "Start AI Simulation"}
+        <button className="btn primary start-button" disabled={loading || (llm ? !llm.connected : false)} onClick={launch}>
+          {loading && startKind === "ai" ? "Preparing simulation…" : "Start with these settings"}
         </button>
         {llm && !llm.connected && (
           <p className="note">Start the Demo Mode below, or configure LLM_API_KEY on the server.</p>
         )}
       </div>
 
-      <div className="panel demo-panel">
-        <div><strong>Try the original Launch Rescue scenario</strong>
-        <p className="meta">The original fixed scenario “Junior Operations Associate —
-           Launch Rescue”. A guided, deterministic exercise with no AI responses.</p></div>
-        <button className="btn ghost" disabled={loading}
-          onClick={() => { setStartKind("demo"); onStart({ mode: "demo" }); }}>
-          Open demo
-        </button>
       </div>
-
+      {loading && <div className="setup-progress"><GenerationProgress progress={progress} /></div>}
       {error && <div className="alert error" role="alert">{error}</div>}
+      <button className="btn ghost" onClick={onBack} disabled={loading}>Back to home</button>
+      </>}
+      {!setupOnly &&
       <button className="btn ghost" onClick={onHistory}>View simulation history</button>
+      }
     </div>
   );
+}
+
+function GenerationProgress({ progress }: { progress: StartProgress | null }) {
+  const [started] = useState(() => Date.now());
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [started]);
+  return <div className="generation-progress" role="status" aria-live="polite">
+    <span className="progress-spinner" aria-hidden="true" />
+    <div><strong>{progress?.title ?? "Connecting to scenario preparation"}</strong><small>{progress?.detail ?? "Waiting for the server to accept your request."}</small></div>
+    <span className="elapsed">{seconds}s elapsed</span>
+  </div>;
 }
 
 // ---------- Briefing ----------
@@ -169,6 +206,11 @@ export function Briefing({ briefing, onBegin, mode, speedMode, context }: {
 
 // ---------- Scenario context panel ----------
 export function ScenarioPanel({ context }: { context: ScenarioContext }) {
+  const t = context.timeline;
+  const relation = t?.deadline_relation === "same" ? "Recovery and SLA deadlines coincide."
+    : t?.deadline_relation === "recovery_before_sla" ? "Recovery target is before the SLA breach."
+    : "Recovery target is after the SLA breach.";
+  const clock = (value: string) => value.replace("T", " ");
   return (
     <div className="panel small scenario-context">
       <strong>Scenario context</strong>
@@ -179,6 +221,14 @@ export function ScenarioPanel({ context }: { context: ScenarioContext }) {
         {context.constraints.map((c, i) => <li key={i}>{c}</li>)}
       </ul>
       <p className="meta">Deadline: {context.key_deadline}</p>
+      {t && <div className="timeline-facts">
+        <strong>Scenario timeline · {t.timezone}</strong>
+        <dl><dt>Incident began</dt><dd>{clock(t.incident_started_at)}</dd>
+          <dt>Current scenario time</dt><dd>{clock(t.current_time)}</dd>
+          <dt>SLA breach</dt><dd>{clock(t.sla_deadline)} · {t.sla_minutes_remaining} min left</dd>
+          <dt>Recovery target</dt><dd>{clock(t.recovery_deadline)} · {t.recovery_minutes_remaining} min left</dd></dl>
+        <p>{relation} {t.deadline_relationship}</p><p><strong>Business impact</strong> · {t.business_impact}</p>
+      </div>}
       <p className="meta">Stakeholders: {context.manager} (manager) · {context.teammate} (teammate) · {context.client} (client)</p>
       <p className="meta">Final deliverable: {context.final_deliverable}</p>
     </div>
@@ -211,15 +261,17 @@ export function AgentActivity({ status, compact }: { status: AgentsStatus | null
 }
 
 // ---------- Conversation (workplace chat, adaptive + progressive streaming) ----------
-export function Conversation({ session, currentEvent, onReplied, onFinish, agents, onRetry, onBusy, onStreamingAgent, onSessionPatch }: {
+export function Conversation({ session, currentEvent, onReplied, onFinish, onRetry, onBusy, onStreamingAgent, onStreamingResponse, onSessionPatch, retrying, retryError }: {
   session: Session;
   currentEvent: Event | null;
   onReplied: (session: Session, next: Event | null) => void;
   onFinish: () => void;
-  agents: AgentsStatus | null;
+  retrying?: boolean;
+  retryError?: string | null;
   onRetry?: () => void;
   onBusy?: (busy: boolean) => void;
   onStreamingAgent?: (agentKey: string | null) => void;
+  onStreamingResponse?: (responding: boolean) => void;
   onSessionPatch?: (s: Session) => void;
 }) {
   const total = session.total ?? session.events.length;
@@ -230,6 +282,15 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
   const [streamMeta, setStreamMeta] = useState<StreamStartMeta | null>(null);
   const [streamText, setStreamText] = useState("");
 
+  const awaitingGeneration = session.mode === "ai" && session.answered < total &&
+    (!currentEvent || (session.responses ?? []).some(r => r.event_id === currentEvent.id));
+  if (awaitingGeneration) {
+    return <div className="card"><h2>Your reply was saved</h2>
+      <p>The next stakeholder response still needs to be generated. Retry to continue from your saved reply.</p>
+      {retryError && <div className="alert error" role="alert">{retryError}</div>}
+      <button className="btn primary" onClick={onRetry} disabled={retrying}>{retrying ? "Generating response…" : "Retry stakeholder response"}</button>
+    </div>;
+  }
   if (!currentEvent) {
     return (
       <div className="card center">
@@ -253,9 +314,11 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
           onStreamingAgent?.(meta.agent);
         },
         onDelta: (chunk) => {
+          onStreamingResponse?.(true);
           setStreamText(prev => prev + chunk);
         },
         onReset: () => {
+          onStreamingResponse?.(false);
           setStreamText("");
         },
         onDone: (res) => {
@@ -284,12 +347,11 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
     } finally { setBusy(false); onBusy?.(false); }
   };
 
-  const hasSide = Boolean(session.blueprint || session.mode === "ai");
   const respMap: Record<string, string> = {};
   for (const r of session.responses ?? []) respMap[r.event_id] = r.text;
 
   return (
-    <div className={hasSide ? "chat-layout" : "chat-layout single"}>
+    <div className="chat-layout single">
       <div className="card chat-main">
         <div className="progress" role="progressbar">
           Message {session.answered + 1} of {total}
@@ -298,6 +360,7 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
           )}
           <span className="meter"><span style={{ width: `${(session.answered / Math.max(total, 1)) * 100}%` }} /></span>
         </div>
+        <div className="current-objective"><span className="eyebrow">CURRENT OBJECTIVE</span><strong>{currentEvent.prompt}</strong></div>
         {session.events.slice(0, session.answered).map(ev => (
           <React.Fragment key={ev.id}>
             <div className="message other">
@@ -343,7 +406,7 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
         <div className="wo-composer">
           <div className="wo-composer-head">
             <span className="wo-mention-pill">@{currentEvent.speaker.split(" (")[0]}</span>
-            <label className="prompt" htmlFor="reply">{currentEvent.prompt}</label>
+            <label className="prompt" htmlFor="reply">Your reply</label>
           </div>
           <textarea id="reply" value={text} onChange={e => setText(e.target.value)}
             rows={3} placeholder={`Reply to ${currentEvent.speaker.split(" (")[0]}…`} disabled={busy} />
@@ -354,13 +417,8 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, agent
             </button>
           </div>
         </div>
+        {session.blueprint && <details className="context-disclosure"><summary>Scenario constraints and timeline</summary><ScenarioPanel context={session.blueprint} /></details>}
       </div>
-      {hasSide && (
-        <aside className="chat-side">
-          {session.blueprint && <ScenarioPanel context={session.blueprint} />}
-          {session.mode === "ai" && <AgentActivity status={agents} compact />}
-        </aside>
-      )}
     </div>
   );
 }
@@ -395,19 +453,19 @@ const draftPlanFor = (session: Session): Plan => {
     const alignTitle = `Align stakeholders (${session.blueprint.manager} & ${session.blueprint.client})`;
     const deliverableTitle = cleanDeliverableTitle(session.blueprint.final_deliverable);
     return {
-      launch_date: "2026-12-23",
+      launch_date: session.blueprint.timeline?.recovery_deadline.slice(0, 10) ?? "",
       tasks: [
         {
           title: alignTitle,
           owner: "Me",
-          deadline: "2026-12-18",
+          deadline: "",
           priority: "high",
           depends_on: [],
         },
         {
           title: deliverableTitle === alignTitle ? `${deliverableTitle} (final deliverable)` : deliverableTitle,
           owner: session.blueprint.teammate || "Me",
-          deadline: "2026-12-21",
+          deadline: "",
           priority: "high",
           depends_on: [alignTitle],
         },
@@ -441,11 +499,12 @@ const wouldCreateCycle = (tasks: PlanTask[], taskIdx: number, candidateDepTitle:
   return false;
 };
 
-export function PlanForm({ session, onSubmitted, onEvaluate, report }: {
+export function PlanForm({ session, onSubmitted, onEvaluate, report, externalError }: {
   session: Session;
   onSubmitted: (session: Session, lux: LuxorResult) => void;
   onEvaluate: () => void;
   report: Report | null;
+  externalError?: string | null;
 }) {
   const [plan, setPlan] = useState<Plan>(session.plan ?? draftPlanFor(session));
   const [busy, setBusy] = useState<"submit" | "eval" | null>(null);
@@ -488,6 +547,7 @@ export function PlanForm({ session, onSubmitted, onEvaluate, report }: {
       </p>
 
       <label>{session.mode === "ai" ? "Target completion / launch date" : "Launch date"}</label>
+      {session.blueprint?.timeline && <p className="meta">Scenario recovery target: {session.blueprint.timeline.recovery_deadline} ({session.blueprint.timeline.timezone}). Set task dates to fit your plan.</p>}
       <input type="date" value={plan.launch_date}
         onChange={e => setPlan({ ...plan, launch_date: e.target.value })} />
 
@@ -559,6 +619,7 @@ export function PlanForm({ session, onSubmitted, onEvaluate, report }: {
         placeholder="What's the fallback if the fix slips?" />
 
       {error && <div className="alert error" role="alert">{error}</div>}
+      {externalError && <div className="alert error" role="alert">{externalError} You can retry the assessment.</div>}
       {!lux ? (
         <button className="btn primary" onClick={submit} disabled={busy === "submit"}>
           {busy === "submit" ? "Validating in sandbox…" : "Submit plan → run sandbox validation"}

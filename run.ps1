@@ -16,7 +16,7 @@ foreach ($candidate in @(".\.venv\Scripts\python.exe", ".\venv\Scripts\python.ex
 if (-not $py) { $py = "python" }
 
 Write-Host "Using Python: $py"
-& $py -c "import fastapi, uvicorn" 2>$null
+& $py -c "import fastapi, uvicorn, tzdata" 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Dependencies missing. Installing from requirements.txt..."
     & $py -m pip install -r requirements.txt

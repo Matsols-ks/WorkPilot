@@ -11,7 +11,7 @@ fi
 
 # Use the ACTIVE Python environment (venv on PATH, or any python3); no hardcoded paths.
 PY="${PYTHON:-$(command -v python3 || command -v python)}"
-if ! "$PY" -c "import fastapi, uvicorn" 2>/dev/null; then
+if ! "$PY" -c "import fastapi, uvicorn, tzdata" 2>/dev/null; then
   echo "[workpilot] dependencies missing — installing from requirements.txt"
   "$PY" -m pip install -r requirements.txt
 fi

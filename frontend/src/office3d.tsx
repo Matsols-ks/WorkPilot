@@ -444,11 +444,13 @@ export function Office3DScene({
   onSelect,
   states,
   activeSpeakerKey,
+  displayOnly = false,
 }: {
   selected: AgentKey | null;
   onSelect: (k: AgentKey) => void;
   states: Record<AgentKey, { state: AgentState; note: string }>;
   activeSpeakerKey: AgentKey | null;
+  displayOnly?: boolean;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -520,7 +522,8 @@ export function Office3DScene({
     const baseCamDist = 16;
     const updateCamera = (w: number, h: number, yaw: number) => {
       const aspect = Math.max(w / Math.max(h, 1), 0.5);
-      const viewSize = Math.min(5.8, Math.max(3.5, 7.4 / aspect));
+      // Frame the full glass room, including its roofline and floor corners.
+      const viewSize = Math.max(6.3, 9.2 / aspect);
       camera.left = -viewSize * aspect;
       camera.right = viewSize * aspect;
       camera.top = viewSize;
@@ -806,13 +809,13 @@ export function Office3DScene({
     <div
       className="wo-office-visual"
       role="region"
-      aria-label="Interactive 3D virtual office"
+      aria-label="3D virtual office"
     >
-      <div ref={wrapRef} className={`wo-office-3d ${hovered ? "hovering" : ""}`}>
+      <div ref={wrapRef} className={`wo-office-3d ${displayOnly ? "display-only" : hovered ? "hovering" : ""}`}>
         <canvas ref={canvasRef} className="wo-3d-canvas" aria-label="Open glass office with five AI colleagues" />
         {!webglOk && <div className="wo-3d-fallback" aria-hidden="true">3D view unavailable</div>}
       </div>
-      <div className="wo-agent-rail" role="group" aria-label="Select a workplace agent">
+      {!displayOnly && <div className="wo-agent-rail" role="group" aria-label="Select a workplace agent">
         {AGENT_KEYS.map(k => {
           const meta = AGENT_META[k];
           const st = states[k]?.state ?? "not in use";
@@ -825,7 +828,7 @@ export function Office3DScene({
         })}
         <span className="wo-3d-hint">Drag to look around</span>
         {Math.abs(orbitOffset) > 0.02 && <button type="button" className="wo-3d-reset" onClick={() => setOrbitOffset(0)}>Reset view</button>}
-      </div>
+      </div>}
     </div>
   );
 }

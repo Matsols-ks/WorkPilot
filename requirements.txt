@@ -7,5 +7,6 @@ fastapi>=0.110
 uvicorn>=0.29
 httpx>=0.27
 pydantic>=2.6
+tzdata>=2024.1       # IANA timezone data on Windows
 luxor-ai          # official Luxor SDK: from luxor_ai import Sandbox
 pytest>=8         # tests

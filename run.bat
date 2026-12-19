@@ -17,7 +17,7 @@ if exist ".\.venv\Scripts\python.exe" (
 if not defined PY set "PY=python"
 
 echo Using Python: %PY%
-%PY% -c "import fastapi, uvicorn" >nul 2>&1
+%PY% -c "import fastapi, uvicorn, tzdata" >nul 2>&1
 if errorlevel 1 (
     echo Dependencies missing. Installing from requirements.txt...
     %PY% -m pip install -r requirements.txt

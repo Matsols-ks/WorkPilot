@@ -27,10 +27,10 @@ def new_session() -> dict:
     return state
 
 
-def new_ai_session(selections: dict, speed_mode: str = "full") -> dict:
+def new_ai_session(selections: dict, speed_mode: str = "full", on_progress=None) -> dict:
     """AI Mode: Scenario Director -> uniqueness check -> adaptive conversation."""
     from ..agents import orchestrator
-    return orchestrator.start_session(selections, speed_mode=speed_mode)
+    return orchestrator.start_session(selections, speed_mode=speed_mode, on_progress=on_progress)
 
 
 def total_events(state: dict) -> int:
@@ -132,6 +132,8 @@ def submit_plan(sid: str, plan: dict) -> dict:
     state = get(sid)
     if current_event(state) is not None:
         raise SimulationError("answer all conversation events before submitting a plan")
+    if state.get("mode") == "ai" and not (plan.get("launch_date") or "").strip():
+        raise SimulationError("A target completion date is required.")
     plan = _validate_plan_shape(plan)
     state["plan"] = plan
     state["stage"] = "luxor"

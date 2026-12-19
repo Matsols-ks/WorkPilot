@@ -18,6 +18,7 @@ import json
 
 from .base import Agent
 from .schemas import EvaluationResult, ScenarioBlueprint
+from ..simulation.timeline import canonical_timeline, timeline_summary
 
 SYSTEM = """You are the Evaluator Agent of an AI workplace simulator, completely \
 independent from the stakeholder agents who ran the conversation. You receive the \
@@ -50,12 +51,14 @@ class EvaluatorAgent(Agent):
         criteria = "\n".join(f"- {c.dimension}: {c.criterion}"
                              for c in blueprint.evaluation_criteria)
         plan_str = json.dumps(plan, separators=(",", ":")) if plan else "(no plan submitted)"
+        clock = timeline_summary(canonical_timeline(blueprint.timeline)) if blueprint.timeline else blueprint.key_deadline
         detail_hint = ("Keep explanations concise and specific." if speed_mode == "fast"
                        else "Provide thorough, specific explanations grounded in the transcript and plan.")
         user = f"""Scenario blueprint:
 title: {blueprint.scenario_title} — {blueprint.company} ({blueprint.industry})
 candidate role: {blueprint.job_role}
 central problem: {blueprint.central_problem}
+Authoritative scenario timeline (use this for deadline judgments): {clock}
 hidden objectives: {'; '.join(blueprint.hidden_objectives)}
 final deliverable expected: {blueprint.final_deliverable}
 

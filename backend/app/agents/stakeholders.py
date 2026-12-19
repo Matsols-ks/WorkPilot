@@ -6,6 +6,7 @@ deviate from the planned intent when the candidate's decisions make it
 unrealistic — the plan is an outline, not a blind fixed sequence."""
 from .base import Agent
 from .schemas import AgentEvent
+from ..simulation.timeline import canonical_timeline, timeline_summary
 
 
 class StakeholderAgent(Agent):
@@ -36,20 +37,25 @@ class StakeholderAgent(Agent):
             if hist_snips else ""
         )
         is_fast = speed_mode == "fast"
+        clock = ("\nAuthoritative scenario timeline: " + timeline_summary(canonical_timeline(blueprint.timeline))
+                 if blueprint.timeline else "")
         length_rule = "concise realistic message (40-75 words)" if is_fast else "realistic detailed message (70-130 words)"
         user = (
             f"Scenario: {blueprint.scenario_title} — {blueprint.company} ({blueprint.industry}), role: {blueprint.job_role}\n"
             f"Problem: {blueprint.central_problem}\n"
-            f"Constraints: {'; '.join(blueprint.constraints)} | Deadline: {blueprint.key_deadline}\n"
+            f"Constraints: {'; '.join(blueprint.constraints)}\n"
             f"Conflict: {blueprint.stakeholder_conflict}\n\n"
+            f"{clock}\n"
             f"You are {persona.name} ({persona.role}). Personality: {persona.personality}. Style: {persona.speaking_style}\n\n"
             f"Transcript so far:\n{convo}\n\n"
             f"Latest candidate reply to react to directly:\n\"{candidate_reply or '(none yet)'}\"\n"
             f"Planned intent: {plan_turn.intent} | Assesses: {', '.join(plan_turn.assesses)}"
             f"{history_block}\n\n"
             f"Write your next single {length_rule} as {persona.name} ({self.stakeholder}). "
-            f"React to the candidate's reply, stay consistent with their commitments, never repeat a question, "
-            f"and adapt intent if needed. Output ONLY JSON with \"message\" as the FIRST key, followed by "
+            f"React to the candidate's reply, stay consistent with their commitments, and never repeat a question. "
+            f"Do not introduce or repeat dates, clock times or durations in message, prompt or reacts_to; "
+            f"refer to the stated deadline without restating it. "
+            f"Adapt intent if needed. Output ONLY JSON with \"message\" as the FIRST key, followed by "
             f"\"speaker\", \"channel\", \"prompt\", \"reacts_to\"."
         )
         if avoid_hint:

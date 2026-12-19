@@ -1,12 +1,22 @@
-# WorkPilot 🧭
+# WorkPilot V3
 
-A mini AI-powered workplace simulation for college students and fresh graduates.
-Practice ONE realistic workplace challenge end-to-end and get an evidence-based
-skill report.
+A workplace simulator for early-career professionals. Work with AI stakeholders
+on a changing incident, submit a recovery plan, and review evidence of your skills.
+The landing page includes a separate scripted walkthrough that makes no AI calls
+and saves no scores. Fast and Full simulations use the configured server-side LLM.
 
-**MVP scenario:** *Junior Operations Associate — Launch Rescue* — a SaaS product
-launch is slipping; handle your manager, a teammate, and a client, then submit a
-launch recovery plan that is validated in a sandbox.
+Each new AI scenario has a structured clock with an incident start, SLA breach
+and recovery target. The Director validates it before the stakeholders and
+Evaluator receive the same timeline. Older saved sessions remain available.
+
+## V3 verification
+
+Run `python -m pytest -q backend/tests`, `npm run typecheck --prefix frontend`
+and `npm run build --prefix frontend`. With the server running and Playwright
+and Chrome installed, run `python tests/v3_walkthrough.py` and
+`python tests/e2e_journey.py`. Set `WORKPILOT_BASE` to use a different server
+address. `python tests/v3_live_journey.py` runs an opt-in live AI journey and
+uses the configured provider. Screenshots are saved in `artifacts/v3`.
 
 ## Quick start (one command)
 

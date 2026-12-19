@@ -79,6 +79,39 @@ export interface StreamStartMeta {
   speaker: string;
 }
 
+export interface StartProgress { stage: string; title: string; detail: string }
+
+async function startStream(options: StartOptions, onProgress: (p: StartProgress) => void): Promise<Session> {
+  const response = await fetch("/api/sessions/stream", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(options),
+  });
+  if (!response.ok || !response.body) throw new Error(`Could not start simulation (${response.status}). Please retry.`);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value, { stream: !done });
+    let boundary: number;
+    while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+      const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
+      const event = frame.split("\n").find(l => l.startsWith("event:"))?.slice(6).trim();
+      const data = frame.split("\n").find(l => l.startsWith("data:"))?.slice(5).trim();
+      if (!data) continue;
+      const payload = JSON.parse(data);
+      if (event === "progress") onProgress(payload as StartProgress);
+      if (event === "error") throw new Error(payload.detail || "Scenario preparation failed. Please retry.");
+      if (event === "done") {
+        const session = payload as Session; rememberSession(session);
+        await reader.cancel();
+        return session;
+      }
+    }
+    if (done) break;
+  }
+  throw new Error("Scenario preparation connection closed. Please retry.");
+}
+
 export interface RespondResult {
   session: Session;
   next_event: Event | null;
@@ -94,6 +127,7 @@ export interface LlmStatusInfo {
 }
 
 export const api = {
+  startStream,
   start: async (options: StartOptions): Promise<Session> => {
     const s = await req<Session>("/api/sessions", options);
     rememberSession(s);

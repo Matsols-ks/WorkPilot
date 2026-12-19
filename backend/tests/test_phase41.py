@@ -109,7 +109,7 @@ def test_question_dedup_same_agent_regenerates(fake_llm):
             if schema.__name__ == "AgentEvent":
                 from app.agents.schemas import AgentEvent
                 return {"speaker": "Repeat", "channel": "email",
-                        "message": "Can you confirm the vendor swap decision today?",
+                            "message": "Can you confirm the vendor swap decision?",
                         "prompt": "Reply to the stakeholder now", "reacts_to": "the last reply"}
             return original(self, schema, user_prompt)
     fake_llm.__class__ = RepeatProvider

@@ -19,6 +19,21 @@ class EvaluationCriterion(BaseModel):
     criterion: str = Field(min_length=10, max_length=400)
 
 
+class TimelineSpec(BaseModel):
+    """The only source of deadlines for a newly generated simulation.
+
+    Durations are measured from the fictional creation/current time, never the
+    server clock. The offset on created_at must agree with the IANA zone.
+    """
+    timezone: str = Field(min_length=1, max_length=80)
+    created_at: str = Field(min_length=16, max_length=40)
+    incident_age_minutes: int = Field(ge=0, le=525600)
+    sla_minutes_remaining: int = Field(ge=1, le=525600)
+    recovery_minutes_remaining: int = Field(ge=1, le=525600)
+    business_impact: str = Field(min_length=15, max_length=500)
+    deadline_relationship: str = Field(min_length=10, max_length=500)
+
+
 class ScenarioBlueprint(BaseModel):
     """Output of the Scenario Director: one self-consistent workplace scenario."""
     scenario_title: str = Field(min_length=5, max_length=120)
@@ -39,6 +54,8 @@ class ScenarioBlueprint(BaseModel):
     evaluation_criteria: list[EvaluationCriterion] = Field(min_length=5, max_length=15)
     final_deliverable: str = Field(min_length=20, max_length=600)
     briefing_text: str = Field(min_length=100, max_length=2500)
+    # Older persisted sessions may not have a timeline. New AI sessions require it.
+    timeline: TimelineSpec | None = None
 
 
 # --------------------------------------------------------- conversation plan
@@ -48,6 +65,35 @@ class PlanTurn(BaseModel):
     intent: str = Field(min_length=10, max_length=300)
     assesses: list[Literal["ownership", "prioritisation", "communication",
                            "collaboration", "adaptability"]] = Field(min_length=1, max_length=3)
+
+    @field_validator("assesses", mode="before")
+    @classmethod
+    def normalize_assessment_labels(cls, value, info):
+        if not isinstance(value, list):
+            return value
+        allowed = ("ownership", "prioritisation", "communication", "collaboration", "adaptability")
+        aliases = {"prioritization": "prioritisation", "collaborating": "collaboration",
+                   "adaptation": "adaptability"}
+        normalized = []
+        for item in value:
+            if not isinstance(item, str):
+                return value
+            label = item.strip().lower()
+            label = aliases.get(label, label)
+            if label == "technical detail":
+                intent = (info.data.get("intent") or "").lower()
+                if any(word in intent for word in ("change", "challenge", "unexpected", "blocker")):
+                    label = "adaptability"
+                elif any(word in intent for word in ("priority", "prioritise", "prioritize", "trade")):
+                    label = "prioritisation"
+                else:
+                    label = {"manager": "ownership", "teammate": "collaboration",
+                             "client": "communication"}.get(info.data.get("stakeholder"), "collaboration")
+            if label in allowed and label not in normalized:
+                normalized.append(label)
+        # An unrecognised label can be omitted when other valid labels exist.
+        # The plan validator still checks coverage across all five skills.
+        return normalized or value
 
 
 class ConversationPlan(BaseModel):

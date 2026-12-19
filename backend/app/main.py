@@ -24,6 +24,7 @@ from .agents import diagnostics, orchestrator
 from .evaluation import evaluator
 from .llm import provider as llm_provider
 from .simulation import engine
+from .simulation.timeline import canonical_timeline
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DIST = os.path.join(ROOT, "frontend", "dist")
@@ -94,6 +95,41 @@ def create_session(body: StartBody | None = None):
         return _public(state)
     state = engine.new_session()
     return _public(state)
+
+
+@app.post("/api/sessions/stream")
+def create_session_stream(body: StartBody):
+    """Stream actual start milestones; Fast Mode uses one scenario/plan call."""
+    if body.mode != "ai":
+        raise HTTPException(400, "The streaming start endpoint is for AI simulations.")
+    q = queue.Queue()
+
+    def work():
+        try:
+            state = engine.new_ai_session({"role": body.role, "industry": body.industry,
+                "difficulty": body.difficulty, "scenario_type": body.scenario_type},
+                speed_mode=body.speed_mode,
+                on_progress=lambda stage, title, detail: q.put(("progress", {
+                    "stage": stage, "title": title, "detail": detail})))
+            q.put(("done", _public(state)))
+        except orchestrator.OrchestrationError as exc:
+            q.put(("error", {"detail": str(exc)}))
+        except Exception:  # Do not expose internal errors or provider credentials.
+            q.put(("error", {"detail": "Scenario preparation failed. Please retry."}))
+        finally:
+            q.put(None)
+
+    def events():
+        yield _sse("progress", {"stage": "accepted", "title": "Request received",
+                               "detail": "Connecting to scenario preparation."})
+        threading.Thread(target=work, daemon=True).start()
+        while True:
+            item = q.get()
+            if item is None:
+                break
+            yield _sse(*item)
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.get("/api/sessions/{sid}")
@@ -351,7 +387,11 @@ def _public(state: dict) -> dict:
             "teammate": b["teammate_persona"]["name"],
             "client": b["client_persona"]["name"],
             "final_deliverable": b["final_deliverable"],
+            "timeline": None,
         }
+        if b.get("timeline"):
+            from .agents.schemas import TimelineSpec
+            blueprint["timeline"] = canonical_timeline(TimelineSpec.model_validate(b["timeline"]))
     p = state.get("conv_plan")
     return {
         "id": state["id"], "stage": state["stage"], "mode": state.get("mode", "demo"),

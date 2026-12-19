@@ -22,7 +22,8 @@ os.environ.setdefault("WORKPILOT_DB", os.path.join(os.path.dirname(__file__), "t
 from app import db as appdb
 from app.agents import diagnostics, orchestrator
 from app.agents.schemas import (AgentEvent, ConversationPlan, EvaluationResult,
-                                ScenarioBlueprint)
+                                ScenarioBlueprint, ScenarioBundle)
+from app.simulation.timeline import canonical_timeline, timeline_summary
 from app.llm import provider as llm_provider
 from app.llm.provider import LLMError, LLMProvider
 from app.llm.schemas import AgentCallTrace
@@ -36,9 +37,9 @@ DIMS = ["ownership", "prioritisation", "communication", "collaboration", "adapta
 
 PROBLEMS = [
     "The main logistics partner lost a shipment of seasonal stock and the replenishment cycle now collides with the promotional calendar window.",
-    "A payroll processing outage hit the regional office and staff cannot be paid before the quarterly audit deadline next week.",
+    "A payroll processing outage hit the regional office and staff cannot be paid before the quarterly audit deadline.",
     "The customer data platform migration corrupted duplicate records and the renewal campaign cannot be sent until it is fixed.",
-    "A refrigeration failure at the distribution centre spoiled perishable inventory two days before a contractually guaranteed delivery.",
+    "A refrigeration failure at the distribution centre spoiled perishable inventory before a contractually guaranteed delivery.",
     "The external audit found duplicate invoices in the accounts payable system and month-end close cannot be signed off until they are reconciled.",
 ]
 CONFLICTS = [
@@ -68,6 +69,11 @@ def _blueprint(k: int) -> dict:
         "constraints": ["the budget for this quarter is already committed",
                         "the vendor contract penalises last-minute changes"],
         "key_deadline": "2027-03-14",
+        "timeline": {"timezone": "UTC", "created_at": "2027-03-14T09:00+00:00",
+                     "incident_age_minutes": 30, "sla_minutes_remaining": 480,
+                     "recovery_minutes_remaining": 480,
+                     "business_impact": "Customer deliveries and service commitments are at risk.",
+                     "deadline_relationship": "The contract and recovery target share a cutoff."},
         "manager_persona": _persona("Priya Nair", "Operations Manager"),
         "teammate_persona": _persona("Dev Kapoor", "QA Engineer"),
         "client_persona": _persona("Marc Oliveira", "Client Lead"),
@@ -80,7 +86,7 @@ def _blueprint(k: int) -> dict:
             {"dimension": d, "criterion": f"{d}: the candidate grounds their plan in the scenario facts and commitments"}
             for d in DIMS],
         "final_deliverable": "a structured recovery plan with owners, deadlines, priorities and dependencies",
-        "briefing_text": ("Morning — the vendor issue landed on our desk this morning and "
+        "briefing_text": ("Morning — the vendor issue landed on our desk and "
                           "the client is already asking questions. I need you to own the "
                           "recovery: figure out the impact, talk to the right people and "
                           "come back with a plan we can defend. This is your chance to show "
@@ -152,6 +158,9 @@ class FakeProvider:
             retries=0, summary=f"validated {schema.__name__}")
 
     def _data(self, schema, user_prompt):
+        if schema is ScenarioBundle:
+            bp = self._data(ScenarioBlueprint, user_prompt)
+            return {"blueprint": bp, "conv_plan": self._data(ConversationPlan, user_prompt)}
         if schema is ScenarioBlueprint:
             data = self.blueprint_fn(self.k)
             self.k += 1
@@ -318,7 +327,8 @@ def test_questions_contextually_relevant(fake_llm):
     user = mgr_calls[0][2]
     assert s["blueprint"]["central_problem"][:60] in user
     assert "Priya Nair" in user          # persona name
-    assert s["blueprint"]["key_deadline"] in user
+    bp = ScenarioBlueprint.model_validate(appdb.load_session(sid)["blueprint"])
+    assert timeline_summary(canonical_timeline(bp.timeline)) in user
     # the plan intent for turn 1 is passed to the agent
     assert "delegate the incident triage" in user
 
@@ -516,7 +526,7 @@ def test_invalid_model_json_rejected_and_retried(monkeypatch, fresh_db):
     monkeypatch.setattr(p2, "_chat", lambda msgs, temp: "still not json")
     with pytest.raises(LLMError) as ei:
         p2.generate_json("sys", "user", AgentEvent, max_retries=2)
-    assert "invalid JSON after 3 attempts" in str(ei.value)
+    assert "could not format its response correctly" in str(ei.value)
 
     # out-of-range scores fail schema validation -> retried (never trusted)
     p3 = LLMProvider(api_key="test-llm-key", base_url="http://fake.local/v1",

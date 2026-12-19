@@ -7,6 +7,15 @@ export interface Event {
   prompt: string;
   reacts_to?: string;
   assesses?: string[];
+  agent?: string;
+}
+
+export interface ScenarioTimeline {
+  created_at: string; current_time: string; incident_started_at: string;
+  sla_deadline: string; recovery_deadline: string; timezone: string;
+  sla_minutes_remaining: number; recovery_minutes_remaining: number;
+  business_impact: string; deadline_relation: "same" | "recovery_before_sla" | "recovery_after_sla";
+  deadline_relationship: string;
 }
 
 export interface Briefing {
@@ -33,6 +42,7 @@ export interface ScenarioContext {
   teammate: string;
   client: string;
   final_deliverable: string;
+  timeline?: ScenarioTimeline | null;
 }
 
 export interface PlanTask {

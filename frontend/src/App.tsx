@@ -1,21 +1,28 @@
 import React, { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, type StartProgress } from "./api";
 import type {
   AgentsStatus, Event, Session, SessionAgentsStatus, SessionListItem, StartOptions, AgentTrace,
 } from "./types";
 import { Briefing, Conversation, HistoryView, Landing, PlanForm, ReportView } from "./views/views";
+import { GuidedDemo } from "./views/GuidedDemo";
 import {
   AGENT_KEYS, AgentKey, Inspector, OfficeScene, Sidebar, useAgentStates,
 } from "./office";
 
-type Phase = "landing" | "briefing" | "events" | "plan" | "report" | "history";
+type Phase = "landing" | "tour" | "setup" | "briefing" | "events" | "plan" | "report" | "history";
+
+function entryPhase(): Phase {
+  return window.location.hash === "#demo" ? "tour" :
+    window.location.hash === "#simulation" ? "setup" : "landing";
+}
 
 export default function App() {
-  const [phase, setPhase] = useState<Phase>("landing");
+  const [phase, setPhase] = useState<Phase>(entryPhase);
   const [prevPhase, setPrevPhase] = useState<Phase>("landing");
   const [session, setSession] = useState<Session | null>(null);
   const [currentEvent, setCurrentEvent] = useState<Event | null>(null);
   const [loading, setLoading] = useState(false);
+  const [startProgress, setStartProgress] = useState<StartProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentsStatus | null>(null);
   const [sessionStatus, setSessionStatus] = useState<SessionAgentsStatus | null>(null);
@@ -24,10 +31,36 @@ export default function App() {
   const [selectedAgent, setSelectedAgent] = useState<AgentKey | null>(null);
   const [generating, setGenerating] = useState(false);
   const [streamingAgent, setStreamingAgent] = useState<AgentKey | null>(null);
+  const [responding, setResponding] = useState(false);
   const [navOpen, setNavOpen] = useState(false);      // mobile sidebar drawer
   const [inspOpen, setInspOpen] = useState(false);    // mobile inspector panel
 
   useEffect(() => { document.title = "WorkPilot — AI Workplace Simulator"; }, []);
+
+  const navigateEntry = (page: "landing" | "tour" | "setup") => {
+    const hash = page === "tour" ? "#demo" : page === "setup" ? "#simulation" : "";
+    window.history.pushState(null, "", window.location.pathname + window.location.search + hash);
+    setError(null);
+    setPhase(page);
+    window.scrollTo(0, 0);
+  };
+
+  useEffect(() => {
+    const handleHistory = () => {
+      const match = window.location.hash.match(/^#session=([a-zA-Z0-9_-]+)$/);
+      if (match) {
+        api.get(match[1]).then(s => {
+          setSession(s); setCurrentEvent(s.events[s.answered] ?? null);
+          setPhase(s.report ? "report" : s.stage === "plan" ? "plan" : s.answered > 0 ? "events" : "briefing");
+        }).catch(() => { setSession(null); setPhase("landing"); });
+      } else {
+        setSession(null); setCurrentEvent(null); setSessionStatus(null);
+        setSelectedAgent(null); setPhase(entryPhase()); setError(null);
+      }
+    };
+    window.addEventListener("popstate", handleHistory);
+    return () => window.removeEventListener("popstate", handleHistory);
+  }, []);
 
   // Restore active session on browser refresh (from URL hash #session=<id>).
   useEffect(() => {
@@ -82,16 +115,16 @@ export default function App() {
   }, [phase, session]);
 
   const start = async (options: StartOptions) => {
-    setLoading(true); setError(null);
+    setLoading(true); setError(null); setStartProgress(null);
     try {
-      const s = await api.start(options);
+      const s = options.mode === "ai" ? await api.startStream(options, setStartProgress) : await api.start(options);
       setSession(s);
       setCurrentEvent(s.events[0] ?? null);
       setPhase("briefing");
       setNavOpen(false);
     } catch (e) {
       setError((e as Error).message);
-    } finally { setLoading(false); }
+    } finally { setLoading(false); setStartProgress(null); }
   };
 
   const begin = () => {
@@ -103,18 +136,20 @@ export default function App() {
   const retry = async () => {
     if (!session) return;
     setGenerating(true); setError(null);
+    const turn = session.conv_plan?.turns.find(t => t.turn === session.events.length + 1);
+    setStreamingAgent(turn ? (turn.stakeholder + "_agent" as AgentKey) : null);
     try {
       const res = await api.retry(session.id);
       setSession(res.session);
       setCurrentEvent(res.next_event);
     } catch (e) {
       setError((e as Error).message);
-    } finally { setGenerating(false); }
+    } finally { setGenerating(false); setStreamingAgent(null); setResponding(false); }
   };
 
   const evaluate = async () => {
     if (!session) return;
-    setGenerating(true); setStreamingAgent("evaluator_agent");
+    setGenerating(true); setError(null); setStreamingAgent("evaluator_agent");
     try {
       const res = await api.evaluate(session.id);
       setSession(res.session);
@@ -125,13 +160,21 @@ export default function App() {
   };
 
   const restart = () => {
+    setError(null);
     setSession(null); setCurrentEvent(null); setSessionStatus(null);
-    setTraces([]); setSelectedAgent(null); setStreamingAgent(null); setPhase("landing");
+    setTraces([]); setSelectedAgent(null); setStreamingAgent(null); navigateEntry("landing");
+  };
+
+  const newSimulation = () => {
+    setSession(null); setCurrentEvent(null); setSessionStatus(null);
+    setTraces([]); setSelectedAgent(null); setStreamingAgent(null);
+    setNavOpen(false); setInspOpen(false); navigateEntry("setup");
   };
 
   const openHistory = () => { setPrevPhase(phase); setPhase("history"); setNavOpen(false); };
 
   const openSession = async (sid: string) => {
+    setError(null);
     try {
       const s = await api.get(sid);
       setSession(s);
@@ -141,16 +184,16 @@ export default function App() {
     } catch (e) { setError((e as Error).message); }
   };
 
-  const currentStakeholder = currentEvent?.speaker?.toLowerCase().includes("manager") ? "manager"
+  const currentStakeholder = currentEvent?.agent?.replace("_agent", "") ?? (currentEvent?.speaker?.toLowerCase().includes("manager") ? "manager"
     : currentEvent?.speaker?.toLowerCase().includes("teammate") ? "teammate"
-    : currentEvent?.speaker?.toLowerCase().includes("client") ? "client" : null;
+    : currentEvent?.speaker?.toLowerCase().includes("client") ? "client" : null);
   const activeSpeakerKey: AgentKey | null = generating && streamingAgent
     ? streamingAgent
     : phase === "events" && currentStakeholder
       ? (`${currentStakeholder}_agent` as AgentKey)
       : phase === "briefing" ? "scenario_director"
       : phase === "report" ? "evaluator_agent" : null;
-  const states = useAgentStates(session, sessionStatus, generating, currentStakeholder, streamingAgent);
+  const states = useAgentStates(session, sessionStatus, generating, currentStakeholder, streamingAgent, responding);
 
   const focusReply = () => {
     if (phase === "briefing") {
@@ -165,24 +208,28 @@ export default function App() {
     }
   };
 
+  const welcome = phase === "landing" || phase === "tour";
+  const simulationPage = ["setup", "briefing", "events", "plan"].includes(phase);
   return (
     <div className="wo-app">
       <header className="wo-topbar">
-        <button className="wo-burger" aria-label="Open navigation" onClick={() => setNavOpen(v => !v)}><span aria-hidden="true">☰</span></button>
-        <span className="wo-brand"><span className="brand-mark" aria-hidden="true">W</span> WorkPilot <span className="brand-version">V1</span></span>
+        {!welcome && <button className="wo-burger" aria-label="Open navigation" onClick={() => setNavOpen(v => !v)}><span aria-hidden="true">☰</span></button>}
+        <span className="wo-brand"><span className="brand-mark" aria-hidden="true">W</span> WorkPilot <span className="brand-version">V3</span></span>
         <span className="wo-top-meta">
           {session
             ? `${session.mode === "ai" ? `AI Simulation (${session.speed_mode === "fast" ? "Fast" : "Full"})` : "DEMO MODE (fixed scenario)"} · ${session.blueprint ? session.blueprint.scenario_title : "Launch Rescue"} · ${session.id}`
-            : "AI-native 3D virtual office simulator"}
+            : "AI workplace simulator"}
         </span>
-        <button className="wo-burger inspector-toggle" aria-label="Open inspector" onClick={() => setInspOpen(v => !v)}><span aria-hidden="true">◎</span> Agents</button>
+        {!welcome && <button className="wo-burger inspector-toggle" aria-label="Open inspector" onClick={() => setInspOpen(v => !v)}><span aria-hidden="true">◎</span> Agents</button>}
       </header>
-      <div className={`wo-layout ${navOpen ? "nav-open" : ""} ${inspOpen ? "insp-open" : ""}`}>
+      <div className={`wo-layout ${welcome ? "welcome-layout" : ""} ${simulationPage ? "simulation-layout" : ""} ${navOpen ? "nav-open" : ""} ${inspOpen ? "insp-open" : ""}`}>
         <div className="wo-scrim" onClick={() => { setNavOpen(false); setInspOpen(false); }} />
-        <Sidebar sessions={sessionsList} currentSid={session?.id ?? null}
-                 onOpenSession={openSession} onNew={restart} onHistory={openHistory}
+        {simulationPage && <OfficeScene selected={selectedAgent} onSelect={setSelectedAgent} states={states}
+          activeSpeakerKey={activeSpeakerKey} session={session} />}
+        {!welcome && <Sidebar sessions={sessionsList} currentSid={session?.id ?? null}
+                 onOpenSession={openSession} onNew={newSimulation} onHistory={openHistory}
                  status={sessionStatus} selectedAgent={selectedAgent}
-                 onSelectAgent={(k) => { setSelectedAgent(k); setNavOpen(false); }} />
+                 onSelectAgent={(k) => { setSelectedAgent(k); setNavOpen(false); }} />}
         <main className="wo-center">
           {session && phase !== "landing" && (
             <div className="wo-progress">
@@ -194,20 +241,18 @@ export default function App() {
               </div>
             </div>
           )}
-          {phase !== "history" && phase !== "report" && phase !== "landing" && (
-            <OfficeScene selected={selectedAgent} onSelect={setSelectedAgent}
-                         states={states}
-                         activeSpeakerKey={activeSpeakerKey}
-                         session={session} />
-          )}
           {phase === "landing" && (
-            <Landing onStart={start} loading={loading} error={error} onHistory={openHistory} />
+            <Landing onStart={start} loading={loading} error={error} onHistory={openHistory}
+                     onDemo={() => navigateEntry("tour")}
+                     onSimulation={() => navigateEntry("setup")} progress={startProgress} />
           )}
-          {phase === "landing" && (
-            <OfficeScene selected={selectedAgent} onSelect={setSelectedAgent}
-                         states={states} activeSpeakerKey={activeSpeakerKey}
-                         session={session} />
-          )}
+          {phase === "setup" && <Landing setupOnly onStart={start} loading={loading} error={error}
+            onHistory={openHistory} onDemo={() => navigateEntry("tour")} onSimulation={() => {}}
+            onBack={restart} progress={startProgress} />}
+          {phase === "tour" && <GuidedDemo onExit={() => navigateEntry("landing")}
+            onStart={() => navigateEntry("setup")}
+            loading={loading} error={error}
+            onFixedDemo={() => { void start({ mode: "demo" }); }} />}
           {phase === "briefing" && session && (
             <Briefing briefing={session.briefing} onBegin={begin}
                       mode={session.mode} speedMode={session.speed_mode} context={session.blueprint} />
@@ -217,13 +262,16 @@ export default function App() {
                           onReplied={(s, next) => { setSession(s); setCurrentEvent(next); }}
                           onSessionPatch={(s) => setSession(s)}
                           onStreamingAgent={(ak) => setStreamingAgent((ak as AgentKey | null))}
-                          onRetry={retry} onBusy={setGenerating}
-                          onFinish={() => setPhase("plan")} agents={agents} />
+                          onStreamingResponse={setResponding}
+                          onRetry={retry} onBusy={(busy) => { setGenerating(busy); if (!busy) setResponding(false); }}
+                          retrying={generating} retryError={error}
+                          onFinish={() => setPhase("plan")} />
           )}
           {phase === "plan" && session && (
             <PlanForm key={session.id} session={session}
                       onSubmitted={(s) => setSession(s)}
                       onEvaluate={evaluate}
+                      externalError={error}
                       report={session.report} />
           )}
           {phase === "report" && session?.report && (
@@ -233,11 +281,11 @@ export default function App() {
             <HistoryView onBack={() => setPhase(prevPhase)} onOpen={openSession} />
           )}
         </main>
-        <Inspector session={session} status={sessionStatus} traces={traces}
+        {!welcome && <Inspector session={session} status={sessionStatus} traces={traces}
                    states={states} selected={selectedAgent} onSelect={setSelectedAgent}
                    generating={generating} events={session?.events ?? []}
                    currentEvent={phase === "events" ? currentEvent : null}
-                   onRetry={retry} onFocusReply={focusReply} />
+                   onRetry={retry} onFocusReply={focusReply} />}
       </div>
       <footer className="wo-foot">
         WorkPilot is a fictional training simulation. Feedback is generated from this
