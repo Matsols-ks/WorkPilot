@@ -261,7 +261,7 @@ export function AgentActivity({ status, compact }: { status: AgentsStatus | null
 }
 
 // ---------- Conversation (workplace chat, adaptive + progressive streaming) ----------
-export function Conversation({ session, currentEvent, onReplied, onFinish, onRetry, onBusy, onStreamingAgent, onStreamingResponse, onSessionPatch, retrying, retryError }: {
+export function Conversation({ session, currentEvent, onReplied, onFinish, onRetry, onBusy, onStreamingAgent, onStreamingResponse, onComposing, onSessionPatch, retrying, retryError }: {
   session: Session;
   currentEvent: Event | null;
   onReplied: (session: Session, next: Event | null) => void;
@@ -272,6 +272,7 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, onRet
   onBusy?: (busy: boolean) => void;
   onStreamingAgent?: (agentKey: string | null) => void;
   onStreamingResponse?: (responding: boolean) => void;
+  onComposing?: (active: boolean) => void;
   onSessionPatch?: (s: Session) => void;
 }) {
   const total = session.total ?? session.events.length;
@@ -281,6 +282,11 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, onRet
   const [pendingReply, setPendingReply] = useState<string | null>(null);
   const [streamMeta, setStreamMeta] = useState<StreamStartMeta | null>(null);
   const [streamText, setStreamText] = useState("");
+  const composing = !!text.trim() && !busy && !!currentEvent;
+  useEffect(() => {
+    onComposing?.(composing);
+    return () => onComposing?.(false);
+  }, [composing, onComposing]);
 
   const awaitingGeneration = session.mode === "ai" && session.answered < total &&
     (!currentEvent || (session.responses ?? []).some(r => r.event_id === currentEvent.id));
@@ -361,6 +367,8 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, onRet
           <span className="meter"><span style={{ width: `${(session.answered / Math.max(total, 1)) * 100}%` }} /></span>
         </div>
         <div className="current-objective"><span className="eyebrow">CURRENT OBJECTIVE</span><strong>{currentEvent.prompt}</strong></div>
+        {session.answered > 0 && <details key={currentEvent.id} className="conversation-history">
+          <summary>Earlier exchanges ({session.answered})</summary>
         {session.events.slice(0, session.answered).map(ev => (
           <React.Fragment key={ev.id}>
             <div className="message other">
@@ -375,6 +383,7 @@ export function Conversation({ session, currentEvent, onReplied, onFinish, onRet
             )}
           </React.Fragment>
         ))}
+        </details>}
         <div className={"message other" + (busy ? "" : " active-msg")}>
           <div className="who">{currentEvent.speaker} <span className="meta">· {currentEvent.channel}</span></div>
           <p>{currentEvent.text}</p>

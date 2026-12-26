@@ -141,7 +141,7 @@ export function Sidebar({
 
 // ------------------------------------------------------------- office scene
 export function OfficeScene({
-  selected, onSelect, states, activeSpeakerKey, session, displayOnly = false,
+  selected, onSelect, states, activeSpeakerKey, session, cue, displayOnly = false,
 }: {
   selected: AgentKey | null;
   onSelect: (k: AgentKey) => void;
@@ -149,16 +149,16 @@ export function OfficeScene({
   activeSpeakerKey?: AgentKey | null;
   session?: Session | null;
   displayOnly?: boolean;
+  cue: import("./office3d").OfficeCue;
 }) {
-  const activeMeta = selected ? AGENT_META[selected] : AGENT_META.scenario_director;
-  const activeKey = selected ?? "scenario_director";
+  const activeKey = activeSpeakerKey ?? selected ?? "scenario_director";
   return (
     <div className="wo-office">
       <div className="wo-office-header">
         <div>
-          <strong>{session?.blueprint ? session.blueprint.scenario_title : activeMeta.room}</strong>
+          <strong>{session?.briefing.scenario ?? "Simulation Lounge"}</strong>
           <div className="wo-office-sub">
-            5 agents · {session ? `${session.answered}/${session.total ?? 5} turns` : "Virtual workplace"}
+            {cue.replying ? "Your reply" : activeSpeakerKey ? AGENT_META[activeKey].label : "Virtual workplace"}
           </div>
         </div>
         <div className="wo-live-pill">
@@ -168,6 +168,7 @@ export function OfficeScene({
       </div>
 
       <Office3DScene
+        cue={cue}
         selected={selected}
         onSelect={onSelect}
         states={states}
@@ -176,7 +177,9 @@ export function OfficeScene({
       />
 
       {!displayOnly && <div className="wo-office-caption">
-        <strong>{AGENT_META[activeKey].label}</strong> — {states[activeKey]?.state} · {states[activeKey]?.note}
+        <span className="you-key">You</span>
+        {selected ? <span><strong>{AGENT_META[selected].label}</strong> · {states[selected].note}</span> :
+          <span>{cue.visit ? "Manager review" : cue.urgent && activeSpeakerKey ? "Urgent discussion" : "Drag to rotate · Select a colleague to inspect"}</span>}
       </div>}
     </div>
   );

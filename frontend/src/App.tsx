@@ -32,6 +32,7 @@ export default function App() {
   const [generating, setGenerating] = useState(false);
   const [streamingAgent, setStreamingAgent] = useState<AgentKey | null>(null);
   const [responding, setResponding] = useState(false);
+  const [composing, setComposing] = useState(false);
   const [navOpen, setNavOpen] = useState(false);      // mobile sidebar drawer
   const [inspOpen, setInspOpen] = useState(false);    // mobile inspector panel
 
@@ -187,13 +188,23 @@ export default function App() {
   const currentStakeholder = currentEvent?.agent?.replace("_agent", "") ?? (currentEvent?.speaker?.toLowerCase().includes("manager") ? "manager"
     : currentEvent?.speaker?.toLowerCase().includes("teammate") ? "teammate"
     : currentEvent?.speaker?.toLowerCase().includes("client") ? "client" : null);
-  const activeSpeakerKey: AgentKey | null = generating && streamingAgent
+  const activeSpeakerKey: AgentKey | null = generating && streamingAgent && (responding || phase === "plan")
     ? streamingAgent
     : phase === "events" && currentStakeholder
       ? (`${currentStakeholder}_agent` as AgentKey)
       : phase === "briefing" ? "scenario_director"
       : phase === "report" ? "evaluator_agent" : null;
   const states = useAgentStates(session, sessionStatus, generating, currentStakeholder, streamingAgent, responding);
+  const incoming = generating && responding;
+  const turn = (session?.answered ?? 0) + (incoming ? 2 : 1);
+  const intent = session?.conv_plan?.turns.find(t => t.turn === turn)?.intent ?? "";
+  const context = incoming ? intent : [intent, currentEvent?.text, currentEvent?.prompt].join(" ");
+  const urgent = /\b(urgent|critical|immediately|blocker|outage|escalat\w*|p[01])\b/i.test(context);
+  const visit = activeSpeakerKey === "manager_agent" && turn > 1 &&
+    (/\b(approval|approve|brief|recommend\w*|decision|trade.off|priorit\w*|escalat\w*|report|choose)\b/i.test(context)
+      || !!currentEvent?.assesses?.includes("prioritisation"));
+  const replying = phase === "events" && (composing || generating) && !responding;
+  useEffect(() => { window.scrollTo(0, 0); }, [phase]);
 
   const focusReply = () => {
     if (phase === "briefing") {
@@ -222,10 +233,10 @@ export default function App() {
         </span>
         {!welcome && <button className="wo-burger inspector-toggle" aria-label="Open inspector" onClick={() => setInspOpen(v => !v)}><span aria-hidden="true">◎</span> Agents</button>}
       </header>
-      <div className={`wo-layout ${welcome ? "welcome-layout" : ""} ${simulationPage ? "simulation-layout" : ""} ${navOpen ? "nav-open" : ""} ${inspOpen ? "insp-open" : ""}`}>
+      <div data-phase={phase} className={`wo-layout ${welcome ? "welcome-layout" : ""} ${simulationPage ? "simulation-layout" : ""} ${navOpen ? "nav-open" : ""} ${inspOpen ? "insp-open" : ""}`}>
         <div className="wo-scrim" onClick={() => { setNavOpen(false); setInspOpen(false); }} />
         {simulationPage && <OfficeScene selected={selectedAgent} onSelect={setSelectedAgent} states={states}
-          activeSpeakerKey={activeSpeakerKey} session={session} />}
+          activeSpeakerKey={activeSpeakerKey} session={session} cue={{visit, urgent, turn, replying}} />}
         {!welcome && <Sidebar sessions={sessionsList} currentSid={session?.id ?? null}
                  onOpenSession={openSession} onNew={newSimulation} onHistory={openHistory}
                  status={sessionStatus} selectedAgent={selectedAgent}
@@ -263,6 +274,7 @@ export default function App() {
                           onSessionPatch={(s) => setSession(s)}
                           onStreamingAgent={(ak) => setStreamingAgent((ak as AgentKey | null))}
                           onStreamingResponse={setResponding}
+                          onComposing={setComposing}
                           onRetry={retry} onBusy={(busy) => { setGenerating(busy); if (!busy) setResponding(false); }}
                           retrying={generating} retryError={error}
                           onFinish={() => setPhase("plan")} />
