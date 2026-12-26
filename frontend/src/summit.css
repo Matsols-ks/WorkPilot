@@ -1,0 +1,89 @@
+:root{--wp-accent:#08786f;--wp-accent-deep:#055b57;--wp-ink:#102f48;--accent:#08786f;--accent-dark:#055b57;--wp-shadow:0 6px 22px #12364a09}
+.wo-app{background:#f1f7f8;color:var(--wp-ink)}
+.wo-topbar{background:white;border-bottom:1px solid #102f4812;box-shadow:none;color:var(--wp-ink);justify-content:space-between}
+.wo-topbar:has(nav){padding:0 max(6vw,(100vw - 1240px)/2);height:76px}
+.wo-brand{font-size:23px;letter-spacing:-1px;color:var(--wp-ink);font-weight:760;gap:7px}
+.wo-top-meta,.wo-burger{color:#435d70}
+.entry-nav,.entry-nav button,.hero-actions .btn{display:flex;align-items:center;justify-content:center}
+.entry-nav{gap:clamp(18px,3vw,50px);height:100%}
+.entry-nav button{background:none;border:0;padding:0;color:#41586a;font-size:15px;font-weight:600;cursor:pointer;gap:9px;height:100%;position:relative}
+.entry-nav button:last-child{height:39px;border:1px solid #cfdae1;border-radius:10px;padding:0 16px}
+.entry-nav button:is(:hover,[aria-current]){color:#00786f}
+.entry-nav button[aria-current]:after{content:"";position:absolute;bottom:0;left:0;right:0;height:3px;background:currentColor}
+.wo-layout[data-phase=landing]{display:block;padding:0;max-width:none;background:white}
+.wo-center>.card.landing-card{border:0;padding:0;margin:0;border-radius:0;box-shadow:none;animation:none;width:100%}
+.summit{position:relative;isolation:isolate;overflow:hidden;background:#eff9ff}
+.trail{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+.summit-copy,.pathway,.landing-guide{width:min(88%,1240px);margin:auto}
+.summit-copy{padding:clamp(74px,7.3vw,130px) 0 clamp(88px,8vw,160px)}
+.kicker,.pathway small,.tour-card .eyebrow,.simulation-setup .eyebrow{color:#06756e;font-weight:750;font-size:12px;letter-spacing:.15em;text-transform:uppercase}
+.kicker{display:flex;align-items:center;gap:12px}
+.kicker:before{content:"";background:#078379;height:2px;width:32px}
+.summit h1{font-size:clamp(56px,5.85vw,90px);line-height:1.02;letter-spacing:-.065em;margin:22px 0;color:#102d47;font-weight:750}
+.summit em{font-family:Georgia,serif;font-weight:normal;color:#05786f;letter-spacing:-.055em;font-size:1.08em}
+.summit-copy>p{max-width:min(480px,43vw);font-size:clamp(17px,1.36vw,21px);color:#40596c;line-height:1.58;margin:0}
+.hero-actions{margin-top:32px;gap:14px}
+.btn.primary,.btn.primary:hover:not(:disabled){box-shadow:0 4px 10px #00685920}
+.hero-actions .btn{height:54px;border-radius:11px;padding:0 22px;gap:10px;font-size:16px;font-weight:650}
+.hero-actions .btn.ghost{background:#ffffffd9;color:#14354a;border:1px solid #b9d0da}
+.hero-actions .btn.ghost:hover{background:white;border-color:teal}
+.hero-actions .btn span{font-size:23px;font-weight:400}
+.summit-copy .hero-note{font-size:14px;margin-top:12px}
+.pathway{padding:52px 0 46px}
+.pathway h2{font-size:clamp(29px,2.6vw,40px);letter-spacing:-.05em;margin:0 0 29px}
+.pathway>div{display:grid;grid-template-columns:repeat(3,1fr);gap:4vw}
+.pathway article{position:relative;padding-left:72px}
+.pathway article>div{position:absolute;left:0;top:2px;width:54px;height:54px;border-radius:16px;display:grid;place-items:center;color:#05746b;background:#def5ee}
+.pathway article:nth-child(2)>div{color:#2567a3;background:#e4f1ff}
+.pathway article:last-child>div{color:#ad601b;background:#fff0d9}
+.pathway small{font-size:11px;color:#617780}
+.pathway h3{font-size:21px;letter-spacing:-.03em;margin:5px 0 8px}
+.pathway p{margin:0;color:#51677a;font-size:15px;line-height:1.6}
+.landing-guide{border-block:1px solid #dde7ed;margin-bottom:32px}
+.landing-guide>summary{padding:22px 0;cursor:pointer;color:var(--wp-ink)}
+.wo-foot{background:white;color:#526575}
+.wo-layout[data-phase=tour]{background:linear-gradient(160deg,#d4edf8,transparent 65%);max-width:none}
+.tour-card h1,.setup-intro h1{font-size:clamp(28px,3vw,44px);color:var(--wp-ink)}
+.tour-progress .filled,.wo-progress-fill{background:#078277}
+.tour-example,.current-objective,.wo-speed-btn.active,.choice-context>div,.message.self{background:#edf9f6;border-color:#a6d7cd;color:#154d4a}
+.wo-speed-btn.active strong,.wo-speed-btn.active span,.wo-tab.active,.wo-mention-pill{color:#056b62}
+.wo-office-header strong{letter-spacing:-.025em;color:var(--wp-ink)}
+.wo-office,.wo-sidebar,.wo-inspector,.simulation-setup{box-shadow:var(--wp-shadow);border-color:#dce7ea}
+.wo-office-header,.wo-office-caption{background:white}
+.wo-layout .setup-intro{padding-bottom:10px}
+.setup-intro h1{font-size:clamp(26px,2.6vw,38px);margin:9px 0}
+.setup-intro p{color:#506477}
+.wo-office-caption{--wp-accent:#5d63e8}
+.wo-speed-btn.active .mode-index{background:#ccede5}
+.summit h1{letter-spacing:-.05em}
+.summit-copy>p{text-wrap:pretty}
+@media(max-width:1050px){
+ .hero-actions .btn{padding:0 13px;font-size:14px;height:48px}
+ .pathway article{padding:0}.pathway article>div{position:static;margin-bottom:14px}
+ .summit-copy{padding-block:68px}
+}
+@media(max-width:800px){
+ .wo-topbar:has(nav){padding:0 5%;height:64px}
+ .entry-nav{gap:16px}.entry-nav button{font-size:14px}
+ .summit-copy{padding:44px 0 49vw}
+ .summit-copy>p{max-width:510px}
+ .trail{width:151%;height:65vw;left:auto;top:auto;bottom:0;mask-image:linear-gradient(transparent,#000 24%)}
+ .summit h1{font-size:clamp(43px,10.6vw,70px);margin:16px 0}
+ .hero-actions{flex-direction:row;margin-top:22px;justify-content:flex-start;gap:9px}
+ .pathway{padding-block:32px}.pathway>div{grid-template-columns:1fr;gap:25px}
+ .pathway article{padding-left:66px}.pathway article>div{position:absolute}
+}
+@media(max-width:580px){
+ .wo-brand{font-size:19px;gap:4px}.wo-brand svg{width:30px}
+ .entry-nav button:nth-child(3){display:none}
+ .entry-nav button:last-child{font-size:0;padding:0;gap:0;width:34px;height:34px}
+ .entry-nav{gap:15px}
+ .hero-actions .btn{padding:0 9px;gap:5px;font-size:13px;flex:auto}
+ .hero-actions .btn span{font-size:18px}
+ .summit-copy{padding:36px 0 69vw}
+ .trail{height:78vw;width:175%}
+ .summit-copy>p{font-size:16px}
+ .kicker{font-size:10px}
+ .landing-guide>summary span{display:none}
+ .wo-top-meta{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+}

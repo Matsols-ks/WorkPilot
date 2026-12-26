@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import Trail from "../Trail";
 import type {
   AgentsStatus, Briefing, Event, HistoryEntry, LuxorResult, Plan, PlanTask,
   Report, ScenarioContext, Session, SpeedMode, StartOptions,
@@ -55,20 +56,29 @@ export function Landing({ onStart, loading, error, onHistory, onDemo, onSimulati
   return (
     <div className={setupOnly ? "card simulation-setup" : "card center landing-card"}>
       {!setupOnly && <>
-      <div className="landing-hero">
-        <span className="eyebrow"><i className="status-spark" /> WORKPILOT V3 · WORKPLACE SIMULATOR</span>
-        <h1 className="logo">Practice real decisions<br /><span>before they count.</span></h1>
-        <p className="tagline">WorkPilot places you in a realistic workplace challenge. Respond to AI stakeholders, adapt as the situation changes, and review your decisions.</p>
+      <div className="summit">
+        <Trail/>
+        <div className="summit-copy">
+        <span className="kicker">AI workplace simulator</span>
+        <h1>Practice today.<br /><em>Lead tomorrow.</em></h1>
+        <p>Step into a virtual office, work with AI teammates, and see how you handle tough decisions.</p>
         <div className="hero-actions">
-          <button className="btn primary" disabled={loading} onClick={onSimulation}>Open simulation</button>
-          <button className="btn hero-secondary" disabled={loading} onClick={onDemo}>Try interactive demo</button>
+          <button className="btn primary" disabled={loading} onClick={onSimulation}>Open simulation <span aria-hidden="true">→</span></button>
+          <button className="btn ghost" disabled={loading} onClick={onDemo}><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" strokeWidth="1.5"/><path fill="currentColor" d="M8 6l6 4-6 4Z"/></svg>Try interactive demo</button>
         </div>
-        <p className="hero-note">Fast Mode uses five concise turns. Full Mode adds more detail and can include extra turns.</p>
         {loading && startKind === "ai" && <GenerationProgress progress={progress} />}
         {error && <div className="alert error" role="alert">{error}</div>}
         {llm && !llm.connected && <p className="hero-note">Live AI is unavailable. Explore the interactive demo or open settings for connection details.</p>}
-        <div className="landing-proof"><span>01 <b>Understand the challenge</b></span><span>02 <b>Decide with stakeholders</b></span><span>03 <b>Review your skills</b></span></div>
+        </div>
       </div>
+      <section className="pathway">
+        <h2>How it works</h2>
+        <div>{[
+          ["Choose a challenge","Pick a role, difficulty, and scenario. Read your brief and set priorities.","M4 8h24v18H4z M11 8V4h10v4 M4 14q12 6 24 0 M16 15v5"],
+          ["Work with your team","Respond to your manager, teammate, and client as the situation changes.","M4 5h19v13H11l-6 5V5 M24 12h4v15l-5-4h-8v-4 M10 11h7"],
+          ["Review your skills","See how your decisions affected the outcome and what to practice next.","M5 27h23 M8 22v-6 M16 22V11 M24 22V5"]
+        ].map(([title,body,d],i)=><article key={title}><div><svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"><path d={d}/></svg></div><small>STEP 0{i+1}</small><h3>{title}</h3><p>{body}</p></article>)}</div>
+      </section>
 
       <details className="landing-guide"><summary>Meet the five agents <span>Roles and contributions</span></summary>
         <div className="guide-list">{AGENT_ORDER.map(k => <div key={k}><strong>{AGENT_GUIDE[k].name}</strong><small>{AGENT_GUIDE[k].role} · {AGENT_GUIDE[k].when}</small><p>{AGENT_GUIDE[k].contribution}</p></div>)}</div>
@@ -156,9 +166,6 @@ export function Landing({ onStart, loading, error, onHistory, onDemo, onSimulati
       {error && <div className="alert error" role="alert">{error}</div>}
       <button className="btn ghost" onClick={onBack} disabled={loading}>Back to home</button>
       </>}
-      {!setupOnly &&
-      <button className="btn ghost" onClick={onHistory}>View simulation history</button>
-      }
     </div>
   );
 }

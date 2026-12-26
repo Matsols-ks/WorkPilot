@@ -225,12 +225,17 @@ export default function App() {
     <div className="wo-app">
       <header className="wo-topbar">
         {!welcome && <button className="wo-burger" aria-label="Open navigation" onClick={() => setNavOpen(v => !v)}><span aria-hidden="true">☰</span></button>}
-        <span className="wo-brand"><span className="brand-mark" aria-hidden="true">W</span> WorkPilot <span className="brand-version">V3</span></span>
-        <span className="wo-top-meta">
+        <span className="wo-brand"><svg width="39" height="36" viewBox="0 0 42 36" aria-hidden="true"><path fill="#087f79" d="M1 31 17 3l6 10-5 9-2-4-7 13Z"/><path fill="#102f48" d="m13 31 15-26 14 26H31l-4-9-5 9Z"/></svg>WorkPilot</span>
+        {welcome ? <nav className="entry-nav">
+          <button aria-current={phase==="landing"?"page":undefined} onClick={()=>navigateEntry("landing")}>Home</button>
+          <button aria-current={phase==="tour"?"page":undefined} onClick={()=>navigateEntry("tour")}>Demo</button>
+          <button onClick={()=>navigateEntry("setup")}>Simulation</button>
+          <button aria-label="View simulation history" onClick={openHistory}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v6l3 2"/></svg>History</button>
+        </nav> : <span className="wo-top-meta">
           {session
             ? `${session.mode === "ai" ? `AI Simulation (${session.speed_mode === "fast" ? "Fast" : "Full"})` : "DEMO MODE (fixed scenario)"} · ${session.blueprint ? session.blueprint.scenario_title : "Launch Rescue"} · ${session.id}`
             : "AI workplace simulator"}
-        </span>
+        </span>}
         {!welcome && <button className="wo-burger inspector-toggle" aria-label="Open inspector" onClick={() => setInspOpen(v => !v)}><span aria-hidden="true">◎</span> Agents</button>}
       </header>
       <div data-phase={phase} className={`wo-layout ${welcome ? "welcome-layout" : ""} ${simulationPage ? "simulation-layout" : ""} ${navOpen ? "nav-open" : ""} ${inspOpen ? "insp-open" : ""}`}>
